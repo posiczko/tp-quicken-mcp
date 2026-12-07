@@ -1,0 +1,301 @@
+//! The tool registry. Each tool parses its arguments, opens the database
+//! through the Connection, and returns its result as JSON text built by
+//! SQLite's JSON functions. Argument handling (`Args`) comes from
+//! tp-things3-mcp: clients sometimes send numbers as strings or arrays as
+//! JSON-encoded strings, and empty strings count as absent.
+
+const std = @import("std");
+const json = std.json;
+const Allocator = std.mem.Allocator;
+const Writer = std.Io.Writer;
+const quicken_db = @import("quicken_db.zig");
+const dates = @import("dates.zig");
+
+pub const Connection = quicken_db.Connection;
+
+pub const Result = enum { ok, failed };
+
+const Handler = *const fn (conn: *Connection, arena: Allocator, args: *Args) anyerror![]const u8;
+
+pub const Tool = struct {
+    name: []const u8,
+    description: []const u8,
+    /// JSON Schema for the arguments object.
+    input_schema: []const u8,
+    handler: Handler,
+};
+
+pub const all = [_]Tool{
+    @import("tools/list_accounts.zig").tool,
+    @import("tools/list_categories.zig").tool,
+};
+
+/// Runs the named tool. Its JSON result, or an error message, goes to `out`;
+/// returns null for an unknown tool.
+pub fn call(conn: *Connection, arena: Allocator, name: []const u8, arguments: ?json.Value, out: *Writer) !?Result {
+    const tool = find(name) orelse return null;
+    var args: Args = .{ .arena = arena, .map = if (arguments) |a| switch (a) {
+        .object => |o| o,
+        else => null,
+    } else null };
+    const text = tool.handler(conn, arena, &args) catch |err| {
+        try out.writeAll("Error: ");
+        switch (err) {
+            error.InvalidArgument => try out.writeAll(args.problem),
+            error.NoDatabaseConfigured => try out.writeAll("no Quicken file is configured. Set QUICKEN_DB_PATH (or pass --db) to your .quicken file."),
+            error.DatabaseNotFound => try out.writeAll("the configured Quicken file was not found. Check QUICKEN_DB_PATH."),
+            error.DatabaseUnreadable => try out.writeAll("the configured Quicken file could not be opened."),
+            error.QuickenNotRunning => try out.writeAll("the Quicken data is locked. Open this file in Quicken for Mac, then try again."),
+            else => {
+                std.log.err("tool {s} failed: {t}", .{ name, err });
+                try out.print("{s} failed: {t}", .{ name, err });
+            },
+        }
+        return .failed;
+    };
+    try out.writeAll(text);
+    return .ok;
+}
+
+pub fn find(name: []const u8) ?*const Tool {
+    for (&all) |*tool| {
+        if (std.mem.eql(u8, tool.name, name)) return tool;
+    }
+    return null;
+}
+
+/// Runs `sql` and returns its single JSON text result. Every tool query
+/// ends in json_group_array, which yields "[]" rather than no row.
+pub fn queryJson(conn: *Connection, arena: Allocator, sql: []const u8, params: []const @import("sqlite.zig").Param) ![]const u8 {
+    const db = try conn.get();
+    return try db.queryText(arena, sql, params) orelse "[]";
+}
+
+/// Typed, forgiving access to tool arguments (from tp-things3-mcp).
+pub const Args = struct {
+    arena: Allocator,
+    map: ?json.ObjectMap,
+    problem: []const u8 = "",
+
+    fn get(a: *Args, name: []const u8) ?json.Value {
+        const map = a.map orelse return null;
+        const v = map.get(name) orelse return null;
+        return if (v == .null) null else v;
+    }
+
+    pub fn fail(a: *Args, comptime fmt: []const u8, args: anytype) error{ InvalidArgument, OutOfMemory } {
+        a.problem = try a.arena.print(fmt, args);
+        return error.InvalidArgument;
+    }
+
+    pub fn string(a: *Args, name: []const u8) !?[]const u8 {
+        const v = a.get(name) orelse return null;
+        return switch (v) {
+            .string => |s| if (s.len == 0) null else s,
+            else => a.fail("'{s}' must be a string", .{name}),
+        };
+    }
+
+    pub fn int(a: *Args, name: []const u8, default: i64) !i64 {
+        const v = a.get(name) orelse return default;
+        return switch (v) {
+            .integer => |i| i,
+            .float => |f| if (@round(f) == f) @trunc(f) else a.fail("'{s}' must be an integer", .{name}),
+            .string => |s| std.fmt.parseInt(i64, std.mem.trim(u8, s, " "), 10) catch a.fail("'{s}' must be an integer", .{name}),
+            else => a.fail("'{s}' must be an integer", .{name}),
+        };
+    }
+
+    pub fn number(a: *Args, name: []const u8) !?f64 {
+        const v = a.get(name) orelse return null;
+        return switch (v) {
+            .integer => |i| @floatFromInt(i),
+            .float => |f| f,
+            .string => |s| if (s.len == 0) null else std.fmt.parseFloat(f64, std.mem.trim(u8, s, " ")) catch a.fail("'{s}' must be a number", .{name}),
+            else => a.fail("'{s}' must be a number", .{name}),
+        };
+    }
+
+    /// Accepts an array of strings, a JSON-encoded array, or a
+    /// comma-separated string.
+    pub fn stringList(a: *Args, name: []const u8) !?[]const []const u8 {
+        var v = a.get(name) orelse return null;
+        if (v == .string) {
+            const s = std.mem.trim(u8, v.string, " ");
+            if (std.mem.startsWith(u8, s, "[")) {
+                v = json.parseFromSliceLeaky(json.Value, a.arena, s, .{}) catch
+                    return a.fail("'{s}' is not a valid JSON array", .{name});
+            } else {
+                var list: std.ArrayList([]const u8) = .empty;
+                var it = std.mem.splitScalar(u8, s, ',');
+                while (it.next()) |part| {
+                    const item = std.mem.trim(u8, part, " ");
+                    if (item.len > 0) try list.append(a.arena, item);
+                }
+                return if (list.items.len == 0) null else list.items;
+            }
+        }
+        const array = switch (v) {
+            .array => |arr| arr,
+            else => return a.fail("'{s}' must be an array of strings", .{name}),
+        };
+        if (array.items.len == 0) return null;
+        const list = try a.arena.alloc([]const u8, array.items.len);
+        for (array.items, list) |item, *slot| {
+            slot.* = switch (item) {
+                .string => |s| s,
+                else => return a.fail("'{s}' must be an array of strings", .{name}),
+            };
+        }
+        return list;
+    }
+
+    /// A list argument as a JSON array text, for binding to json_each(?).
+    pub fn jsonList(a: *Args, name: []const u8) !?[]const u8 {
+        const list = try a.stringList(name) orelse return null;
+        return try json.Stringify.valueAlloc(a.arena, list, .{});
+    }
+
+    pub fn date(a: *Args, name: []const u8) !?dates.Date {
+        const s = try a.string(name) orelse return null;
+        return dates.Date.parse(s) orelse a.fail("'{s}' must be a date in YYYY-MM-DD format, got '{s}'", .{ name, s });
+    }
+
+    pub fn requiredDate(a: *Args, name: []const u8) !dates.Date {
+        return try a.date(name) orelse a.fail("'{s}' is required (YYYY-MM-DD)", .{name});
+    }
+
+    /// One of the enum's tag names, or null when absent.
+    pub fn choice(a: *Args, comptime E: type, name: []const u8) !?E {
+        const s = try a.string(name) orelse return null;
+        return std.meta.stringToEnum(E, s) orelse {
+            const names = comptime blk: {
+                var text: []const u8 = "";
+                for (@typeInfo(E).@"enum".field_names, 0..) |field, i| {
+                    text = text ++ (if (i == 0) "" else ", ") ++ field;
+                }
+                break :blk text;
+            };
+            return a.fail("'{s}' must be one of: " ++ names ++ "; got '{s}'", .{ name, s });
+        };
+    }
+};
+
+// ---------------------------------------------------------------------------
+// Shared by the tool tests.
+
+const fixture = @import("fixture.zig");
+
+pub const TestRun = struct {
+    bundle: fixture.TempBundle,
+    conn: Connection,
+    arena_state: std.heap.ArenaAllocator,
+
+    pub fn init(kind: fixture.Kind) !*TestRun {
+        const gpa = std.testing.allocator;
+        const t = try gpa.create(TestRun);
+        errdefer gpa.destroy(t);
+        t.bundle = try fixture.TempBundle.create(gpa, kind);
+        t.conn = .{ .io = std.testing.io, .gpa = gpa, .configured_path = t.bundle.bundle_path };
+        t.arena_state = .init(gpa);
+        return t;
+    }
+
+    pub fn deinit(t: *TestRun) void {
+        const gpa = std.testing.allocator;
+        t.arena_state.deinit();
+        t.conn.deinit();
+        t.bundle.deinit(gpa);
+        gpa.destroy(t);
+    }
+
+    /// Calls `tool` with `arguments` (a JSON object literal) and returns the
+    /// text written, plus whether it failed.
+    pub fn invoke(t: *TestRun, tool: []const u8, arguments: []const u8) !struct { Result, []const u8 } {
+        const arena = t.arena_state.allocator();
+        const args = try json.parseFromSliceLeaky(json.Value, arena, arguments, .{});
+        var out: Writer.Allocating = .init(arena);
+        const result = (try call(&t.conn, arena, tool, args, &out.writer)).?;
+        return .{ result, out.written() };
+    }
+
+    /// Calls a tool that must succeed and parses its JSON array result.
+    pub fn rows(t: *TestRun, tool: []const u8, arguments: []const u8) ![]const json.Value {
+        const result, const text = try t.invoke(tool, arguments);
+        if (result != .ok) {
+            std.debug.print("{s} failed: {s}\n", .{ tool, text });
+            return error.TestUnexpectedResult;
+        }
+        const parsed = try json.parseFromSliceLeaky(json.Value, t.arena_state.allocator(), text, .{});
+        return parsed.array.items;
+    }
+};
+
+pub fn expectField(row: json.Value, name: []const u8, expected: anytype) !void {
+    const v = row.object.get(name) orelse return error.TestExpectedField;
+    switch (@TypeOf(expected)) {
+        @TypeOf(null) => try std.testing.expect(v == .null),
+        bool => try std.testing.expectEqual(expected, v.bool),
+        comptime_int => try std.testing.expectEqual(@as(i64, expected), v.integer),
+        comptime_float => {
+            const actual: f64 = switch (v) {
+                .float => |f| f,
+                .integer => |i| @floatFromInt(i),
+                else => return error.TestUnexpectedType,
+            };
+            try std.testing.expectApproxEqAbs(@as(f64, expected), actual, 0.0001);
+        },
+        else => try std.testing.expectEqualStrings(expected, v.string),
+    }
+}
+
+test "every input schema is valid JSON" {
+    for (all) |tool| {
+        const parsed = json.parseFromSlice(json.Value, std.testing.allocator, tool.input_schema, .{}) catch |err| {
+            std.debug.print("bad schema for {s}\n", .{tool.name});
+            return err;
+        };
+        parsed.deinit();
+    }
+}
+
+test "argument errors are reported before the database is touched" {
+    var conn: Connection = .{ .io = std.testing.io, .gpa = std.testing.allocator, .configured_path = null };
+    defer conn.deinit();
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var out: Writer.Allocating = .init(arena);
+
+    const args = try json.parseFromSliceLeaky(json.Value, arena, "{\"type\":\"transfer\"}", .{});
+    try std.testing.expectEqual(Result.failed, (try call(&conn, arena, "list_categories", args, &out.writer)).?);
+    try std.testing.expectEqualStrings("Error: 'type' must be one of: expense, income; got 'transfer'", out.written());
+}
+
+test "connection problems become readable tool errors" {
+    var conn: Connection = .{ .io = std.testing.io, .gpa = std.testing.allocator, .configured_path = null };
+    defer conn.deinit();
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    var out: Writer.Allocating = .init(arena_state.allocator());
+    try std.testing.expectEqual(Result.failed, (try call(&conn, arena_state.allocator(), "list_accounts", null, &out.writer)).?);
+    try std.testing.expect(std.mem.startsWith(u8, out.written(), "Error: no Quicken file is configured."));
+
+    var t = try TestRun.init(.locked_stub);
+    defer t.deinit();
+    const result, const text = try t.invoke("list_accounts", "{}");
+    try std.testing.expectEqual(Result.failed, result);
+    try std.testing.expect(std.mem.startsWith(u8, text, "Error: the Quicken data is locked."));
+}
+
+test "unknown tools return null" {
+    var conn: Connection = .{ .io = std.testing.io, .gpa = std.testing.allocator, .configured_path = null };
+    var out: Writer.Allocating = .init(std.testing.allocator);
+    defer out.deinit();
+    try std.testing.expectEqual(@as(?Result, null), try call(&conn, std.testing.allocator, "nope", null, &out.writer));
+}
+
+test {
+    _ = @import("tools/list_accounts.zig");
+    _ = @import("tools/list_categories.zig");
+}
