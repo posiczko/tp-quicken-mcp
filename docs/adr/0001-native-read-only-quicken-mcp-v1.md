@@ -1,7 +1,7 @@
 # 1. Native, read-only Quicken for Mac MCP server in Zig (v1)
 
 - **Date:** 2026-12-07
-- **Status:** Accepted (amended 2026-12-07: reuse, JSON results, install targets)
+- **Status:** Accepted (amended 2026-12-07: reuse, JSON results, install targets; currencies and scheduled transactions)
 
 ## Context
 
@@ -172,3 +172,36 @@ tp-imap-mcp (same author, same toolchain):
   comes from `config/mcp.json`, which holds the user's `QUICKEN_DB_PATH` and is
   git-ignored. `config/mcp.example.json` is committed.
 - **Audit log** of every tool call: see ADR 0002.
+
+## Amendment (2026-12-07): currencies and scheduled transactions
+
+Made after the whole-project review, which found that the spending totals
+ported from the reference server can be wrong for real files:
+
+- **Scheduled transactions are not transactions.** `ZTRANSACTION` holds
+  `CashFlowTransaction`, `InvestmentTransaction` and `SmartCashFlowTransaction`
+  rows, and the last are scheduled reminders that have not happened yet.
+  Their splits carry amounts and dates, so a future rent reminder would show
+  up in `query_transactions` and be counted by `spending_by_category`. Both
+  tools now skip rows whose `Z_ENT` is `SmartCashFlowTransaction`'s, looked up
+  in `Z_PRIMARYKEY` like `CategoryTag`. The test is `IS NOT`, so a model
+  without that entity excludes nothing. The reference server has the same gap.
+- **Currencies are never summed together.** `ZACCOUNT.ZCURRENCY` is now
+  returned by `list_accounts` and on every `query_transactions` row, and
+  `spending_by_category` groups by category *and* currency, returning one row
+  per pair with a `currency` field. A category with spending in two currencies
+  appears twice. This follows dweekly's own `references/cash-flow.md`, whose
+  spending query keeps currencies separate, though its tool does not.
+- **Not converted.** No exchange rates are applied: Quicken's rates are not
+  read, and a converted total would hide which rate was used. A client that
+  wants one figure can convert the rows itself.
+- **Still open: day boundaries.** Dates are read in UTC, as in the reference.
+  If Quicken stores date-only values at local midnight, users east of UTC see
+  every date a day early. This is checked against a real file during live
+  verification. If it is confirmed, dates switch to local time in a further
+  amendment.
+
+Consequences: `spending_by_category` rows gain a field and can repeat a
+category, so a client that keyed rows by category alone must add currency.
+The tests' fixture has a scheduled reminder and a euro credit card so both
+rules stay pinned.
