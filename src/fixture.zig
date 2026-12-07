@@ -1,0 +1,132 @@
+//! A synthetic, Quicken-shaped database for tests. Only the tables and
+//! columns the tools read, with the edge cases they must handle: splits, a
+//! transfer, a report-excluded row, an uncategorized split, a missing posted
+//! date and both sides of a month boundary. Modeled on the fixture in
+//! dweekly/quicken-mac-mcp (MIT). No real financial data.
+
+const std = @import("std");
+const sqlite = @import("sqlite.zig");
+
+/// Core Data timestamps used below (seconds since 2001-01-01 UTC):
+///   726969600 = 2024-01-15   727401600 = 2024-01-20   727574400 = 2024-01-22
+///   728352000 = 2024-01-31   728434800 = 2024-01-31 23:00
+///   728438400 = 2024-02-01
+pub const unlocked_sql =
+    \\CREATE TABLE Z_PRIMARYKEY (Z_ENT INTEGER PRIMARY KEY, Z_NAME VARCHAR, Z_SUPER INTEGER, Z_MAX INTEGER);
+    \\INSERT INTO Z_PRIMARYKEY VALUES (16, 'CashFlowTransactionEntry', 0, 0), (76, 'CategoryTag', 75, 0), (77, 'UserTag', 75, 0);
+    \\
+    \\CREATE TABLE ZACCOUNT (Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, ZACTIVE INTEGER, ZCLOSED INTEGER,
+    \\  ZONLINEBANKINGLEDGERBALANCEDATE TIMESTAMP, ZONLINEBANKINGLEDGERBALANCEAMOUNT DECIMAL,
+    \\  ZNAME VARCHAR, ZTYPENAME VARCHAR);
+    \\INSERT INTO ZACCOUNT VALUES
+    \\  (1, 1, 1, 0, 728352000, 1234.56, 'Everyday Checking', 'CHECKING'),
+    \\  (2, 1, 1, 0, NULL, NULL, 'Rewards Card', 'CREDITCARD'),
+    \\  (3, 1, 0, 1, NULL, NULL, 'Old Savings', 'SAVINGS');
+    \\
+    \\CREATE TABLE ZTAG (Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, ZTYPE INTEGER, ZPARENTCATEGORY INTEGER,
+    \\  ZINTERNALNAME VARCHAR, ZNAME VARCHAR);
+    \\INSERT INTO ZTAG VALUES
+    \\  (10, 76, 1, NULL, 'food', 'Food & Dining'),
+    \\  (11, 76, 1, 10, 'groceries', 'Groceries'),
+    \\  (12, 76, 1, 10, 'restaurants', 'Restaurants'),
+    \\  (13, 76, 2, NULL, 'salary', 'Salary'),
+    \\  (14, 77, NULL, NULL, NULL, 'vacation');
+    \\
+    \\CREATE TABLE ZUSERPAYEE (Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, ZINTERNALNAME VARCHAR, ZNAME VARCHAR);
+    \\INSERT INTO ZUSERPAYEE VALUES (20, 1, NULL, 'Whole Foods'), (21, 1, NULL, 'Café Luna'),
+    \\  (22, 1, NULL, 'ACME Corp'), (23, 1, NULL, 'Transfer to Savings');
+    \\
+    \\CREATE TABLE ZTRANSACTION (Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, ZEXCLUDEFROMREPORTS INTEGER,
+    \\  ZACCOUNT INTEGER, ZSENDACCOUNT INTEGER, ZTARGETACCOUNT INTEGER, ZUSERPAYEE INTEGER,
+    \\  ZENTEREDDATE TIMESTAMP, ZPOSTEDDATE TIMESTAMP, ZNOTE VARCHAR);
+    \\INSERT INTO ZTRANSACTION VALUES
+    \\  (100, 1, 0, 1, NULL, NULL, 20, 726969600, 726969600, 'weekly shop'),
+    \\  (101, 1, 0, 2, NULL, NULL, 21, 728434800, 728434800, NULL),
+    \\  (102, 1, 0, 1, NULL, NULL, 22, 726969600, 726969600, 'January pay'),
+    \\  (103, 1, 0, 1, NULL, 3, 23, 727401600, 727401600, NULL),
+    \\  (104, 1, NULL, 2, NULL, NULL, 20, 727401600, NULL, NULL),
+    \\  (105, 1, 1, 1, NULL, NULL, 21, 727574400, 727574400, NULL),
+    \\  (106, 1, 0, 1, NULL, NULL, 20, 728438400, 728438400, NULL);
+    \\
+    \\CREATE TABLE ZCASHFLOWTRANSACTIONENTRY (Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, ZCATEGORYTAG INTEGER,
+    \\  ZPARENT INTEGER, ZAMOUNT DECIMAL, ZNOTE VARCHAR, ZTRANSFER VARCHAR);
+    \\INSERT INTO ZCASHFLOWTRANSACTIONENTRY VALUES
+    \\  (1000, 16, 11, 100, -80.0, NULL, NULL),
+    \\  (1001, 16, 12, 100, -20.0, 'coffee beans', NULL),
+    \\  (1002, 16, 12, 101, -45.5, NULL, ''),
+    \\  (1003, 16, 13, 102, 3000.0, NULL, NULL),
+    \\  (1004, 16, NULL, 103, -500.0, NULL, NULL),
+    \\  (1005, 16, NULL, 104, -12.25, NULL, NULL),
+    \\  (1006, 16, 12, 105, -30.0, NULL, NULL),
+    \\  (1007, 16, 11, 106, -60.0, NULL, NULL);
+;
+
+/// What `<bundle>/data` holds while Quicken is closed: Core Data metadata
+/// only, no ZACCOUNT.
+pub const locked_stub_sql =
+    \\CREATE TABLE Z_PRIMARYKEY (Z_ENT INTEGER PRIMARY KEY, Z_NAME VARCHAR, Z_SUPER INTEGER, Z_MAX INTEGER);
+    \\CREATE TABLE Z_METADATA (Z_VERSION INTEGER PRIMARY KEY, Z_UUID VARCHAR(255), Z_PLIST BLOB);
+;
+
+pub const Kind = enum { unlocked, locked_stub };
+
+/// Spaces and an apostrophe, like real Quicken file names.
+pub const bundle_name = "Pat's Test Finances.quicken";
+
+/// A `<bundle_name>/data` bundle in a temporary directory.
+pub const TempBundle = struct {
+    tmp: std.testing.TmpDir,
+    /// Absolute path of the bundle directory.
+    bundle_path: [:0]const u8,
+    /// Absolute path of its `data` file.
+    data_path: [:0]const u8,
+
+    pub fn create(gpa: std.mem.Allocator, kind: Kind) !TempBundle {
+        var tmp = std.testing.tmpDir(.{});
+        errdefer tmp.cleanup();
+        try tmp.dir.createDir(std.testing.io, bundle_name, .default_dir);
+
+        var dir_buf: [std.fs.max_path_bytes]u8 = undefined;
+        const dir_len = try tmp.dir.realPath(std.testing.io, &dir_buf);
+        const bundle_path = try std.fs.path.joinZ(gpa, &.{ dir_buf[0..dir_len], bundle_name });
+        errdefer gpa.free(bundle_path);
+        const data_path = try std.fs.path.joinZ(gpa, &.{ bundle_path, "data" });
+        errdefer gpa.free(data_path);
+
+        try write(data_path, kind);
+        return .{ .tmp = tmp, .bundle_path = bundle_path, .data_path = data_path };
+    }
+
+    /// Replaces `data` with a new file, as Quicken does when it opens or
+    /// closes a document. The new file has a new inode.
+    pub fn replace(b: *TempBundle, kind: Kind) !void {
+        try b.tmp.dir.deleteFile(std.testing.io, bundle_name ++ "/data");
+        try write(b.data_path, kind);
+    }
+
+    pub fn deinit(b: *TempBundle, gpa: std.mem.Allocator) void {
+        gpa.free(b.data_path);
+        gpa.free(b.bundle_path);
+        b.tmp.cleanup();
+    }
+
+    fn write(path: [:0]const u8, kind: Kind) !void {
+        const db = try sqlite.Db.open(path, .read_write_create);
+        defer db.close();
+        try db.exec(switch (kind) {
+            .unlocked => unlocked_sql,
+            .locked_stub => locked_stub_sql,
+        });
+    }
+};
+
+test "fixture builds both shapes" {
+    var unlocked = try TempBundle.create(std.testing.allocator, .unlocked);
+    defer unlocked.deinit(std.testing.allocator);
+    const db = try sqlite.Db.open(unlocked.data_path, .read_only);
+    defer db.close();
+    try std.testing.expectEqual(@as(?i64, 8), try db.queryInt("SELECT count(*) FROM ZCASHFLOWTRANSACTIONENTRY", &.{}));
+
+    var stub = try TempBundle.create(std.testing.allocator, .locked_stub);
+    defer stub.deinit(std.testing.allocator);
+}

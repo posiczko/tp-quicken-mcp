@@ -5,6 +5,7 @@ const Io = std.Io;
 
 pub const sqlite = @import("sqlite.zig");
 pub const dates = @import("dates.zig");
+pub const quicken_db = @import("quicken_db.zig");
 
 /// Scaffold placeholder still used by the scaffold main.zig; removed in Task 7.
 pub fn printAnotherMessage(writer: *Io.Writer) Io.Writer.Error!void {
@@ -13,4 +14,5 @@ pub fn printAnotherMessage(writer: *Io.Writer) Io.Writer.Error!void {
 
 test {
     std.testing.refAllDecls(@This());
+    _ = @import("fixture.zig");
 }
