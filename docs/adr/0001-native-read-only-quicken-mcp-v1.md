@@ -1,0 +1,143 @@
+# 1. Native, read-only Quicken for Mac MCP server in Zig (v1)
+
+- **Date:** 2026-12-07
+- **Status:** Accepted
+
+## Context
+
+The goal is an MCP server that lets Claude answer questions about Quicken for Mac data.
+[dweekly/quicken-mac-mcp](https://github.com/dweekly/quicken-mac-mcp) (MIT) already does this in
+Node, using better-sqlite3 over Quicken's Core Data SQLite file. We want a **native, read-only
+port**: one Zig binary with no Node runtime. v1 covers the **core 4 tools**.
+
+Requirements:
+
+- Read-only. The database is never written.
+- SQLite: our own thin Zig 0.17 wrapper, *inspired by*
+  [vrischmann/zig-sqlite](https://github.com/vrischmann/zig-sqlite) (no package dependency),
+  against **Homebrew's sqlite** (`/opt/homebrew/opt/sqlite`, 3.54.x).
+- v1 tools: `list_accounts`, `list_categories`, `query_transactions`, `spending_by_category`.
+
+Facts about the environment:
+
+- The user's `.quicken` files are *not* in the reference project's auto-detect locations.
+  Template `.quicken` files sit next to them.
+- With Quicken closed, `<bundle>/data` is a 24 KB SQLite stub (only `Z_METADATA`,
+  `Z_MODELCACHE`, `Z_PRIMARYKEY`, `ZDOCUMENTPROPERTY`) and `catalog` is encrypted. **Quicken must
+  be running** for real data. This has to be detected (via the `ZACCOUNT` table) and reported
+  clearly.
+
+## Decision
+
+### Design decisions
+
+1. **MCP protocol: hand-rolled JSON-RPC 2.0 over stdio** (newline-delimited) with `std.json`.
+   No dependency. The surface is small: `initialize`, `notifications/initialized`, `ping`,
+   `tools/list`, `tools/call`, and a JSON-RPC error for unknown methods. stdout carries protocol
+   messages only, and logs go to stderr.
+2. **SQLite link: static `libsqlite3.a` from Homebrew**, found through
+   `/opt/homebrew/opt/sqlite/{include,lib}`. The path can be overridden with a build option
+   `-Dsqlite-prefix=…`. A static link means the built binary doesn't need brew at runtime.
+3. **DB path: explicit only.** Taken from `QUICKEN_DB_PATH` (or a `--db <path>` argument), which
+   may point at the `.quicken` bundle or its `data` file. Auto-detect is left out (YAGNI).
+4. **Lazy, self-healing connection.** The server starts without a valid DB. Each tool call checks
+   the file's inode and reopens if Quicken swapped the file. The DB is opened with
+   `SQLITE_OPEN_READONLY`. If `ZACCOUNT` is missing, the call returns the error "Quicken must be
+   running".
+5. **Tool errors**: DB or argument problems become MCP tool results with `isError: true` and a
+   message that doesn't expose the full path. Only protocol problems become JSON-RPC errors.
+6. **Output**: each tool returns a JSON array of row objects as text content. Dates are ISO
+   `YYYY-MM-DD`, converted from the Core Data epoch (+978307200). Amounts are rounded to cents in
+   the aggregate.
+7. **Port the SQL** from the reference tools with attribution (MIT): the `Z_ENT` lookup for
+   `CategoryTag` comes from `Z_PRIMARYKEY`, the date is `COALESCE(ZPOSTEDDATE, ZENTEREDDATE)`, the
+   end date is inclusive, and spending excludes transfers and report-excluded rows. All values are
+   bound parameters. The only SQL built dynamically is the `?` placeholder lists.
+8. **Two additions from [sgoley/quicken-mcp-server](https://github.com/sgoley/quicken-mcp-server)**
+   (a QIF→DuckDB Python server), adapted to Quicken's database:
+   - `list_accounts` also returns `institution_balance` and `balance_as_of`, taken from
+     `ZACCOUNT.ZONLINEBANKINGLEDGERBALANCEAMOUNT` / `…DATE`. Both are null for unconnected
+     accounts, and the tool description labels the value as institution-reported. It is never
+     derived from transaction sums (see dweekly's `references/balances.md`).
+   - `query_transactions` takes a `text` filter that matches payee, transaction note, or split
+     note (sgoley's `search_transactions`), alongside the existing `payee_search`.
+   - Not adopted: `run_sql` (deferred, and if added later it should be guarded by
+     `SQLITE_OPEN_READONLY` + `sqlite3_stmt_readonly`, not keyword blocking); `get_summaries`
+     (by month this is `spending_over_time`, so v2); QIF import, SSE transport, and CSV resources.
+
+### Layout (library logic in `tp_quicken_mcp`, `main.zig` stays thin)
+
+| File | Responsibility |
+|---|---|
+| `src/sqlite.zig` | Thin wrapper: `Db.open(path, .read_only)`, `prepare`, `bind` (int/float/text/null), `step`, typed column getters, `finalize`. Errors map to a Zig error set and keep `sqlite3_errmsg`. |
+| `src/quicken/db.zig` | Path resolution (bundle → `data`), inode-checked lazy connection, decrypted probe, `CategoryTag` entity lookup (cached per connection), Core Data ↔ ISO date conversion. |
+| `src/quicken/tools/*.zig` | One file per tool: arg struct (parsed by `std.json`), JSON input schema, `run(db, args, writer)`. |
+| `src/mcp/jsonrpc.zig` | Read one line, parse the request, write a response or error. |
+| `src/mcp/server.zig` | Method dispatch, tool registry (name, description, schema, handler), and `isError` wrapping. |
+| `src/root.zig` | Re-exports the modules above. |
+| `src/main.zig` | Gets `std.process.Init`, builds the stdio reader and writer, reads `QUICKEN_DB_PATH` / `--db`, runs the server loop. |
+| `build.zig` | Links sqlite into the `tp_quicken_mcp` module (include path, static lib, `link_libc`) and adds the `sqlite-prefix` option. |
+
+### Testing (TDD)
+
+- **Synthetic fixture**: tests create an in-memory (or temp-file) SQLite DB with the minimal
+  Quicken shape: `Z_PRIMARYKEY`, `ZACCOUNT`, `ZTAG`, `ZUSERPAYEE`, `ZTRANSACTION`,
+  `ZCASHFLOWTRANSACTIONENTRY`. It includes splits, transfers, report-excluded rows, an
+  uncategorized row, a null posted date, and an end-date boundary. It is modeled on the reference
+  fixture, and **no real financial data** goes into the repo.
+- Unit tests: the date conversions, the sqlite wrapper round trip, each tool against the fixture,
+  the JSON-RPC parse and dispatch (unknown method, malformed JSON, notification with no response),
+  and the "stub DB → Quicken must be running" path.
+- All tests run under `std.testing.allocator` for leak detection.
+
+### Implementation steps
+
+1. build.zig: sqlite linkage, plus a smoke test that calls `sqlite3_libversion`.
+2. `sqlite.zig` wrapper, test-first.
+3. `quicken/db.zig`: dates, path resolution, probe, entity lookup.
+4. The 4 tools against the fixture.
+5. MCP JSON-RPC layer and server dispatch.
+6. `main.zig` wiring. Replace the scaffold code, then update CLAUDE.md and add a README.
+
+### Verification
+
+- `zig build test --summary all` passes, and `zig fmt --check .` is clean.
+- Protocol smoke test without Quicken: pipe `initialize` + `tools/list` JSON lines into
+  `zig-out/bin/tp_quicken_mcp` and check that 4 tools are listed. A `tools/call` against the
+  closed stub file should return `isError` with the "Quicken must be running" message.
+- Live check (with Quicken open):
+  `claude mcp add quicken-zig -e QUICKEN_DB_PATH="/path/to/YourFile.quicken" -- <abs path>/zig-out/bin/tp_quicken_mcp`,
+  then ask Claude for accounts and last month's spending. For the same queries, compare against
+  `npx quicken-mac-mcp` or `sqlite3 -readonly`.
+
+## Consequences
+
+- **Quicken must be running** whenever the server answers a tool call. When it's closed, the
+  server returns a clear error instead of data.
+- **macOS + Homebrew sqlite at build time.** Building needs `brew install sqlite` (or
+  `-Dsqlite-prefix`). The static link means the resulting binary needs neither Homebrew nor
+  Node at runtime.
+- **No write support.** Categorizing or editing transactions is out of scope. Writing to Core
+  Data's SQLite behind Quicken's back risks corruption (see the reference project's
+  `docs/schema.md`).
+- **We maintain the MCP layer ourselves.** We have no SDK to track, but protocol-version changes
+  (for example new `initialize` fields) are our responsibility.
+- **Schema drift.** Quicken's Core Data model changes between releases. Looking up `Z_ENT` at
+  runtime covers entity numbering, but column renames would need code changes.
+  dweekly's `docs/schema.md` is the reference to check against.
+
+## Alternatives considered
+
+- **Use dweekly/quicken-mac-mcp as-is.** It works, but needs Node 22+ and native
+  better-sqlite3, and its tools aren't shaped to our questions. Rejected in favor of a
+  dependency-free native binary.
+- **A Zig MCP SDK.** No mature 0.17-compatible SDK exists, and it would be a dependency. The
+  stdio JSON-RPC surface we need is small enough to write ourselves.
+- **Vendored SQLite amalgamation** (via `build.zig.zon`). This pins the SQLite version and
+  removes the Homebrew build requirement, but adds a package dependency. Rejected for now; it can
+  be revisited if cross-machine builds matter.
+- **vrischmann/zig-sqlite package.** Nicer to use, but it likely lags Zig 0.17 and is a
+  dependency. We take its API ideas only.
+- **QIF export + DuckDB (sgoley/quicken-mcp-server).** Works while Quicken is closed, but the
+  data is only as fresh as the last manual export, and it needs a QIF parser plus DuckDB.
+  Rejected for v1.
