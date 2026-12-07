@@ -14,9 +14,11 @@ changes anything.
 - [Requirements](#requirements)
 - [Build and install](#build-and-install)
 - [Client configuration](#client-configuration)
+- [Using the server](#using-the-server)
 - [Environment variables](#environment-variables)
 - [Audit log](#audit-log)
 - [Tool reference](#tool-reference)
+- [How the numbers are counted](#how-the-numbers-are-counted)
 - [Verify by hand](#verify-by-hand)
 - [Design decisions](#design-decisions)
 - [Credits](#credits)
@@ -36,11 +38,22 @@ changes anything.
 
 ## Build and install
 
-```bash
-zig build -Doptimize=safe          # builds zig-out/bin/tp_quicken_mcp
-zig build test --summary all       # runs the tests
-zig build install-local -Doptimize=safe   # copies it to ~/.local/bin/tp_quicken_mcp
-```
+Run these from the repository root.
+
+| Command | Effect |
+|---|---|
+| `zig build -Doptimize=safe` | Builds `zig-out/bin/tp_quicken_mcp` |
+| `zig build test --summary all` | Runs the unit tests of the server and of the configuration helper |
+| `zig build run` | Builds and runs the server on stdio |
+| `zig build install-local -Doptimize=safe` | Copies the binary to `$HOME/.local/bin/tp_quicken_mcp` |
+| `zig build uninstall-local` | Removes it from `$HOME/.local/bin` |
+| `zig build install-claude-code -Doptimize=safe` | Installs the binary and registers it with a client; see [Client configuration](#client-configuration) |
+| `zig build clean` | Removes `zig-out` and `.zig-cache` |
+
+`install-local` is enough when you register the server by hand or with a client
+that has no install step. The binary has no runtime dependencies, so the copy
+in `~/.local/bin` keeps working if you delete the checkout or uninstall
+Homebrew's SQLite.
 
 To link a SQLite other than Homebrew's, pass its prefix:
 `zig build -Dsqlite-prefix=/path/to/sqlite`. The build expects
@@ -74,6 +87,55 @@ claude mcp add --scope user quicken \
   -e QUICKEN_DB_PATH="/Users/you/Documents/Your Finances.quicken" \
   -- /Users/you/.local/bin/tp_quicken_mcp
 ```
+
+## Using the server
+
+1. Open your file in Quicken. The server reads the live database, which exists
+   only while Quicken has the file open.
+2. Start a new client session. A Claude Code session that was already open
+   does not see a newly registered server. In Claude Code, `/mcp` shows the
+   server's status and its four tools, and `claude mcp list` shows
+   `quicken: ✔ Connected`.
+3. Ask in plain language. For example:
+   - "List my accounts with their bank balances."
+   - "What did I spend by category last month?"
+   - "Show my restaurant transactions over $50 this year."
+   - "Find every transaction mentioning Costco since June."
+   - "Which business expense categories do I have?"
+
+If Quicken is closed, every tool answers "the Quicken data is locked" instead of
+failing. Open the file and ask again; the server needs no restart.
+
+## How the numbers are counted
+
+These rules were checked against a real Quicken file, and
+[ADR 0001](docs/adr/0001-native-read-only-quicken-mcp-v1.md) records why each
+one was chosen.
+
+- **Dates.** Quicken stores each transaction's date at 12:00 UTC, so the date
+  the server reports is the date Quicken shows, in any time zone from UTC−12
+  to UTC+11.
+- **Spending** is money out (negative splits) in checking and credit card
+  accounts by default. It leaves out:
+  - transfers between accounts;
+  - card bills paid from checking (Quicken's built-in Transfer → Credit Card
+    Payment category), whose purchases are already counted on the card;
+  - balance adjustments (the built-in Adjustment category);
+  - scheduled reminders that have not happened yet;
+  - transactions marked as excluded from reports.
+- **What the server cannot tell apart.** A card payment filed under one of your
+  own categories, or left in Uncategorized, looks like a purchase and is
+  counted. Recategorize it in Quicken as Credit Card Payment to drop it from
+  spending. Refunds are not subtracted from spending.
+- **Currencies** are never added together: each currency gets its own row, and
+  amounts are not converted.
+- **Business categories** (Quicken's business expense and business income) are
+  reported as `business_expense` and `business_income`. They are included
+  when you filter categories by `expense` or `income`, and counted in spending
+  like any other expense.
+- **Balances** in `list_accounts` are the ones your bank last reported, with
+  their date. They are never computed from transactions, and they are null
+  for accounts not connected to a bank.
 
 ## Environment variables
 
