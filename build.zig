@@ -28,6 +28,14 @@ pub fn build(b: *std.Build) void {
     // to our consumers. We must give it a name because a Zig package can expose
     // multiple modules and consumers will need to be able to specify which
     // module they want to access.
+    // SQLite is linked statically from Homebrew (ADR 0001), so the built
+    // binary needs neither Homebrew nor a matching system library at runtime.
+    const sqlite_prefix = b.option(
+        []const u8,
+        "sqlite-prefix",
+        "Prefix of the SQLite install to link statically (default: /opt/homebrew/opt/sqlite)",
+    ) orelse "/opt/homebrew/opt/sqlite";
+
     const mod = b.addModule("tp_quicken_mcp", .{
         // The root source file is the "entry point" of this module. Users of
         // this module will only be able to access public declarations contained
@@ -39,7 +47,9 @@ pub fn build(b: *std.Build) void {
         // Later on we'll use this module as the root module of a test executable
         // which requires us to specify a target.
         .target = target,
+        .link_libc = true,
     });
+    mod.addObjectFile(.{ .cwd_relative = b.pathJoin(&.{ sqlite_prefix, "lib", "libsqlite3.a" }) });
 
     // Here we define an executable. An executable needs to have a root module
     // which needs to expose a `main` function. While we could add a main function
@@ -57,6 +67,7 @@ pub fn build(b: *std.Build) void {
     //
     // If neither case applies to you, feel free to delete the declaration you
     // don't need and to put everything under a single module.
+
     const exe = b.addExecutable(.{
         .name = "tp_quicken_mcp",
         .root_module = b.createModule(.{
