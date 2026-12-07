@@ -29,7 +29,8 @@ pub const Connection = struct {
     configured_path: ?[]const u8,
     data_path: ?[:0]u8 = null,
     db: ?sqlite.Db = null,
-    inode: Io.File.INode = undefined,
+    /// What the file looked like when `db` was opened.
+    opened: Identity = undefined,
     /// How long a query waits while Quicken is writing. Tests set 0.
     busy_timeout_ms: c_int = 2000,
 
@@ -53,7 +54,8 @@ pub const Connection = struct {
             },
             else => |e| return e,
         };
-        if (c.db != null and stat.inode != c.inode) c.close();
+        const now: Identity = .of(stat);
+        if (c.db != null and !std.meta.eql(now, c.opened)) c.close();
         if (c.db) |db| return db;
 
         const db = sqlite.Db.open(path, .read_only) catch return error.DatabaseUnreadable;
@@ -61,13 +63,28 @@ pub const Connection = struct {
         db.setBusyTimeout(c.busy_timeout_ms);
         if (!try hasQuickenData(db)) return error.QuickenNotRunning;
         c.db = db;
-        c.inode = stat.inode;
+        c.opened = now;
         return db;
     }
 
     fn close(c: *Connection) void {
         if (c.db) |db| db.close();
         c.db = null;
+    }
+};
+
+/// Tells one state of the data file from the next. Quicken usually swaps the
+/// file (a new inode), but a file rewritten in place keeps its inode, and a
+/// connection opened before the rewrite would go on reading stale or
+/// unreadable pages. Every save changes the modification time, so the file is
+/// also reopened after each save; opening took about a millisecond on a 49 MB file.
+const Identity = struct {
+    inode: Io.File.INode,
+    size: u64,
+    mtime_ns: i96,
+
+    fn of(stat: Io.File.Stat) Identity {
+        return .{ .inode = stat.inode, .size = stat.size, .mtime_ns = stat.mtime.nanoseconds };
     }
 };
 
@@ -171,6 +188,23 @@ test "a database busy with a write is reported as busy, not as locked" {
     try std.testing.expectError(error.DatabaseBusy, c.get());
     try writer.exec("COMMIT");
     _ = try c.get();
+}
+
+test "a data file rewritten in place is opened afresh" {
+    std.testing.log_level = .err;
+    defer std.testing.log_level = .warn;
+    var bundle = try fixture.TempBundle.create(std.testing.allocator, .unlocked);
+    defer bundle.deinit(std.testing.allocator);
+    var c = connect(bundle.bundle_path);
+    defer c.deinit();
+    _ = try c.get();
+    const before = try Io.Dir.cwd().statFile(std.testing.io, bundle.data_path, .{});
+
+    // Overwritten without being deleted first, so the inode stays the same.
+    try bundle.tmp.dir.writeFile(std.testing.io, .{ .sub_path = fixture.bundle_name ++ "/data", .data = "\x0a\x00\x00\x00\x00\x00\x00\x00\x07Quicken: stands in for encrypted bytes." });
+    const after = try Io.Dir.cwd().statFile(std.testing.io, bundle.data_path, .{});
+    try std.testing.expectEqual(before.inode, after.inode);
+    try std.testing.expectError(error.QuickenNotRunning, c.get());
 }
 
 test "follows Quicken closing and reopening the file" {

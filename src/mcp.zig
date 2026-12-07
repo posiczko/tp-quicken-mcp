@@ -43,8 +43,13 @@ pub fn handleMessage(ctx: *Context, arena: Allocator, line: []const u8, out: *Wr
     };
     const method = switch (object.get("method") orelse .null) {
         .string => |m| m,
-        // A response to a request we never sent; nothing to do.
-        else => return,
+        else => {
+            // A response to a request we never sent; nothing to do.
+            if (object.contains("result") or object.contains("error")) return;
+            // Anything else is a broken request. Answer it, so that a client
+            // waiting on this id is not left hanging.
+            return writeError(out, object.get("id") orelse .null, .invalid_request, "Expected a string 'method'");
+        },
     };
     const id = object.get("id") orelse {
         std.log.debug("notification: {s}", .{method});
@@ -232,6 +237,29 @@ test "tools/list includes every tool, read-only" {
         "\"inputSchema\":{\"type\":\"object\"",
         "\"readOnlyHint\":true",
     });
+}
+
+test "a message with an id but no method is an invalid request; a response is ignored" {
+    var conn = unconfigured();
+    try expectResponse(&conn,
+        \\{"jsonrpc":"2.0","id":9}
+    , &.{ "\"id\":9", "-32600" });
+    try expectResponse(&conn,
+        \\{"jsonrpc":"2.0","id":"x","method":42}
+    , &.{ "\"id\":\"x\"", "-32600" });
+
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    var ctx: Context = .{ .conn = &conn };
+    for ([_][]const u8{
+        \\{"jsonrpc":"2.0","id":9,"result":{}}
+        ,
+        \\{"jsonrpc":"2.0","id":9,"error":{"code":-1,"message":"no"}}
+    }) |reply| {
+        var out: Writer.Allocating = .init(arena_state.allocator());
+        try handleMessage(&ctx, arena_state.allocator(), reply, &out.writer);
+        try std.testing.expectEqualStrings("", out.written());
+    }
 }
 
 test "unknown methods, unknown tools and bad JSON produce errors" {

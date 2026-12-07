@@ -190,12 +190,17 @@ pub const Args = struct {
 
     pub fn number(a: *Args, name: []const u8) !?f64 {
         const v = a.get(name) orelse return null;
-        return switch (v) {
+        const n: f64 = switch (v) {
             .integer => |i| @floatFromInt(i),
             .float => |f| f,
-            .string => |s| if (s.len == 0) null else std.fmt.parseFloat(f64, std.mem.trim(u8, s, " ")) catch a.fail("'{s}' must be a number", .{name}),
-            else => a.fail("'{s}' must be a number", .{name}),
+            .string => |s| if (s.len == 0) return null else std.fmt.parseFloat(f64, std.mem.trim(u8, s, " ")) catch
+                return a.fail("'{s}' must be a number", .{name}),
+            else => return a.fail("'{s}' must be a number", .{name}),
         };
+        // parseFloat accepts "nan" and "inf". SQLite binds NaN as NULL, which
+        // would switch the filter off without a word.
+        if (!std.math.isFinite(n)) return a.fail("'{s}' must be a number", .{name});
+        return n;
     }
 
     /// Accepts an array of strings, a JSON-encoded array, or a
@@ -352,6 +357,22 @@ test "argument errors are reported before the database is touched" {
     const args = try json.parseFromSliceLeaky(json.Value, arena, "{\"start_date\":\"2024-13-01\"}", .{});
     try std.testing.expectEqual(Result.failed, (try call(&conn, arena, "query_transactions", args, &out.writer)).?);
     try std.testing.expectEqualStrings("Error: 'start_date' must be a date in YYYY-MM-DD format, got '2024-13-01'", out.written());
+}
+
+test "amounts that are not finite numbers are argument errors" {
+    var conn: Connection = .{ .io = std.testing.io, .gpa = std.testing.allocator, .configured_path = null };
+    defer conn.deinit();
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    for ([_][]const u8{ "\"nan\"", "\"inf\"", "\"-Infinity\"", "\"abc\"" }) |value| {
+        var out: Writer.Allocating = .init(arena);
+        const raw = try arena.print("{{\"min_amount\":{s}}}", .{value});
+        const args = try json.parseFromSliceLeaky(json.Value, arena, raw, .{});
+        try std.testing.expectEqual(Result.failed, (try call(&conn, arena, "query_transactions", args, &out.writer)).?);
+        try std.testing.expectEqualStrings("Error: 'min_amount' must be a number", out.written());
+    }
 }
 
 test "numbers too large for an integer are argument errors, not crashes" {
