@@ -4,6 +4,7 @@ const std = @import("std");
 const Io = std.Io;
 
 pub const sqlite = @import("sqlite.zig");
+pub const dates = @import("dates.zig");
 
 /// Scaffold placeholder still used by the scaffold main.zig; removed in Task 7.
 pub fn printAnotherMessage(writer: *Io.Writer) Io.Writer.Error!void {
