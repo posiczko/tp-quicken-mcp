@@ -5,7 +5,8 @@ Significant or hard-to-reverse decisions for tp-quicken-mcp. Number files sequen
 
 | # | Title | Status |
 |---|---|---|
-| [0001](0001-native-read-only-quicken-mcp-v1.md) | Native, read-only Quicken for Mac MCP server in Zig (v1) | Accepted |
+| [0001](0001-native-read-only-quicken-mcp-v1.md) | Native, read-only Quicken for Mac MCP server in Zig (v1) | Accepted (amended) |
+| [0002](0002-audit-log-of-tool-calls.md) | Keep a local audit log of every tool call | Accepted |
 
 ## Template
 

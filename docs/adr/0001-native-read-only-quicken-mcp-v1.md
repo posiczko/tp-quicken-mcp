@@ -1,7 +1,7 @@
 # 1. Native, read-only Quicken for Mac MCP server in Zig (v1)
 
 - **Date:** 2026-12-07
-- **Status:** Accepted
+- **Status:** Accepted (amended 2026-12-07: reuse, JSON results, install targets)
 
 ## Context
 
@@ -141,3 +141,34 @@ Facts about the environment:
 - **QIF export + DuckDB (sgoley/quicken-mcp-server).** Works while Quicken is closed, but the
   data is only as fresh as the last manual export, and it needs a QIF parser plus DuckDB.
   Rejected for v1.
+
+## Amendment (2026-12-07): reuse from sibling projects and query shape
+
+Made while writing the implementation plan, after reading tp-things3-mcp and
+tp-imap-mcp (same author, same toolchain):
+
+- **Copied, not shared.** `src/sqlite.zig`, the MCP layer (`src/mcp.zig`),
+  the stdin loop in `src/main.zig`, the forgiving argument parser (`Args`),
+  `Date.parse`, the audit log (ADR 0002) and the install targets with
+  `tools/mcp_config.zig` come from tp-things3-mcp, which got several of them
+  from tp-imap-mcp. Each file names its origin. A shared Zig package would be
+  a dependency, and is a separate decision if the copies drift.
+- **Flat layout.** `src/*.zig` plus `src/tools/<tool>.zig`, not `src/mcp/` and
+  `src/quicken/` folders.
+- **Results built by SQLite.** Each tool is one static query ending in
+  `json_group_array(json_object(...) ORDER BY ...)`. List filters are bound
+  as JSON arrays and read with `json_each(?)`. No SQL is assembled at runtime,
+  dates are formatted by `date(ts + 978307200, 'unixepoch')`, and amounts are
+  `ROUND(x, 2)`. This needs SQLite ≥ 3.44, which a test enforces.
+- **No entity cache.** `CategoryTag`'s `Z_ENT` is a subquery on `Z_PRIMARYKEY`
+  in each query.
+- **Literal text search.** `instr(lower(col), lower(?))` rather than `LIKE`,
+  so `%` and `_` in user text are literal. Case folding is ASCII-only.
+- **Forgiving arguments.** Numbers may arrive as strings, lists as JSON text
+  or comma-separated strings, and empty strings count as absent (tp-things3-mcp
+  behavior, learned from real clients).
+- **Install targets.** `zig build install-claude-code` (and `-desktop`,
+  `-chatgpt`, `install-local`) as in tp-things3-mcp. The registered entry
+  comes from `config/mcp.json`, which holds the user's `QUICKEN_DB_PATH` and is
+  git-ignored. `config/mcp.example.json` is committed.
+- **Audit log** of every tool call: see ADR 0002.
