@@ -1,4 +1,5 @@
-//! query_transactions: transactions with filters, one row per split.
+//! query_transactions: transactions with filters, one row per split, with
+//! the count and sum of every match so a row limit cannot hide the total.
 //! SQL ported from dweekly/quicken-mac-mcp (MIT), with a `text` filter over
 //! payee and notes (from sgoley/quicken-mcp-server's search_transactions).
 
@@ -7,11 +8,14 @@ const tools = @import("../tools.zig");
 
 pub const tool: tools.Tool = .{
     .name = "query_transactions",
-    .description = "Query Quicken transactions, newest first. Returns one row per split, so a split transaction " ++
+    .description = "Query Quicken transactions, newest first. Returns an object: `transactions` (at most `limit` rows), " ++
+        "`total_rows` (how many matched in all), `truncated` (true when rows were cut off by `limit`) and `totals` " ++
+        "(the summed amount, row count and transaction count of ALL matching rows, per currency). Use `totals` " ++
+        "for sums instead of adding up rows, which may be truncated. There is one row per split, so a split transaction " ++
         "appears once per category, with `note` (whole transaction) and `split_note` (that split). " ++
         "Amounts are negative for money out. Dates are inclusive and use the posted date, or the entered date when there is none. " ++
-        "Text filters match anywhere in the field, ignoring case. Scheduled transactions are left out, and each row " ++
-        "carries its account's currency.",
+        "Text filters match anywhere in the field, ignoring case. `category` matches a category and everything beneath it. " ++
+        "Scheduled transactions are left out, and each row carries its account's currency and its `category_path`.",
     .input_schema =
     \\{"type":"object","properties":{
     \\"start_date":{"type":"string","description":"On or after this date, YYYY-MM-DD"},
@@ -21,7 +25,7 @@ pub const tool: tools.Tool = .{
     \\"min_amount":{"type":"number","description":"Split amount at least this (e.g. -100 for outflows of 100 or less)"},
     \\"max_amount":{"type":"number","description":"Split amount at most this (e.g. -100 for outflows of 100 or more)"},
     \\"payee_search":{"type":"string","description":"Payee name contains this"},
-    \\"category":{"type":"string","description":"Category or parent category name contains this"},
+    \\"category":{"type":"string","description":"Category path contains this, e.g. \"Groceries\": that category and everything beneath it"},
     \\"text":{"type":"string","description":"Payee, note or split note contains this"},
     \\"limit":{"type":"integer","minimum":1,"maximum":1000,"description":"Maximum rows (default 100)"}
     \\}}
@@ -29,13 +33,14 @@ pub const tool: tools.Tool = .{
     .handler = run,
 };
 
-const sql =
-    \\WITH matched AS (
+const sql = "WITH RECURSIVE " ++ tools.category_tree ++
+    \\, matched AS (
     \\  SELECT t.Z_PK AS transaction_id, s.Z_PK AS split_id,
     \\    COALESCE(t.ZPOSTEDDATE, t.ZENTEREDDATE) AS ts,
     \\    a.ZNAME AS account_name, a.ZTYPENAME AS account_type, a.ZCURRENCY AS currency,
     \\    p.ZNAME AS payee,
     \\    cat.ZNAME AS category, parent_cat.ZNAME AS parent_category,
+    \\    COALESCE(tree.path, cat.ZNAME) AS category_path,
     \\    s.ZAMOUNT AS amount, t.ZNOTE AS note, s.ZNOTE AS split_note
     \\  FROM ZTRANSACTION t
     \\  JOIN ZACCOUNT a ON t.ZACCOUNT = a.Z_PK
@@ -44,6 +49,7 @@ const sql =
     \\  LEFT JOIN ZTAG cat ON s.ZCATEGORYTAG = cat.Z_PK
     \\    AND cat.Z_ENT = (SELECT Z_ENT FROM Z_PRIMARYKEY WHERE Z_NAME = 'CategoryTag')
     \\  LEFT JOIN ZTAG parent_cat ON cat.ZPARENTCATEGORY = parent_cat.Z_PK
+    \\  LEFT JOIN tree ON tree.pk = cat.Z_PK
     \\  -- Scheduled reminders share ZTRANSACTION but have not happened.
     \\  WHERE t.Z_ENT IS NOT (SELECT Z_ENT FROM Z_PRIMARYKEY WHERE Z_NAME = 'SmartCashFlowTransaction')
     \\    AND (?1 IS NULL OR COALESCE(t.ZPOSTEDDATE, t.ZENTEREDDATE) >= ?1)
@@ -53,28 +59,39 @@ const sql =
     \\    AND (?5 IS NULL OR s.ZAMOUNT >= ?5)
     \\    AND (?6 IS NULL OR s.ZAMOUNT <= ?6)
     \\    AND (?7 IS NULL OR instr(lower(p.ZNAME), lower(?7)) > 0)
-    \\    AND (?8 IS NULL OR instr(lower(cat.ZNAME), lower(?8)) > 0
-    \\                    OR instr(lower(parent_cat.ZNAME), lower(?8)) > 0)
+    \\    -- The path holds every ancestor, so a category matches its whole subtree.
+    \\    AND (?8 IS NULL OR instr(lower(COALESCE(tree.path, cat.ZNAME)), lower(?8)) > 0)
     \\    AND (?9 IS NULL OR instr(lower(p.ZNAME), lower(?9)) > 0
     \\                    OR instr(lower(t.ZNOTE), lower(?9)) > 0
     \\                    OR instr(lower(s.ZNOTE), lower(?9)) > 0)
-    \\  ORDER BY ts DESC, transaction_id DESC, split_id
-    \\  LIMIT ?10
+    \\), page AS (
+    \\  SELECT * FROM matched ORDER BY ts DESC, transaction_id DESC, split_id LIMIT ?10
+    \\), totals AS (
+    \\  SELECT currency, ROUND(SUM(amount), 2) AS amount, COUNT(*) AS n,
+    \\         COUNT(DISTINCT transaction_id) AS transactions
+    \\  FROM matched GROUP BY currency
     \\)
-    \\SELECT json_group_array(json_object(
-    \\  'transaction_id', transaction_id,
-    \\  'posted_date', date(ts + 978307200, 'unixepoch'),
-    \\  'account_name', account_name,
-    \\  'account_type', account_type,
-    \\  'currency', currency,
-    \\  'payee', payee,
-    \\  'category', category,
-    \\  'parent_category', parent_category,
-    \\  'amount', ROUND(amount, 2),
-    \\  'note', note,
-    \\  'split_note', split_note
-    \\) ORDER BY ts DESC, transaction_id DESC, split_id)
-    \\FROM matched
+    \\SELECT json_object(
+    \\  'total_rows', (SELECT COUNT(*) FROM matched),
+    \\  'truncated', json(CASE WHEN (SELECT COUNT(*) FROM matched) > ?10 THEN 'true' ELSE 'false' END),
+    \\  'totals', json((SELECT json_group_array(json_object(
+    \\    'currency', currency, 'amount', amount, 'rows', n, 'transactions', transactions
+    \\  ) ORDER BY currency) FROM totals)),
+    \\  'transactions', json((SELECT json_group_array(json_object(
+    \\    'transaction_id', transaction_id,
+    \\    'posted_date', date(ts + 978307200, 'unixepoch'),
+    \\    'account_name', account_name,
+    \\    'account_type', account_type,
+    \\    'currency', currency,
+    \\    'payee', payee,
+    \\    'category', category,
+    \\    'parent_category', parent_category,
+    \\    'category_path', category_path,
+    \\    'amount', ROUND(amount, 2),
+    \\    'note', note,
+    \\    'split_note', split_note
+    \\  ) ORDER BY ts DESC, transaction_id DESC, split_id) FROM page))
+    \\)
 ;
 
 fn run(conn: *tools.Connection, arena: std.mem.Allocator, args: *tools.Args) ![]const u8 {
@@ -101,77 +118,136 @@ fn text(v: ?[]const u8) @import("../sqlite.zig").Param {
     return if (v) |s| .{ .text = s } else .null;
 }
 
-fn transactionIds(rows: []const std.json.Value, buf: []i64) []const i64 {
-    for (rows, 0..) |row, i| buf[i] = row.object.get("transaction_id").?.integer;
-    return buf[0..rows.len];
+/// Runs the tool, which must succeed, and returns its result object.
+fn query(t: *tools.TestRun, arguments: []const u8) !std.json.ObjectMap {
+    const result, const body = try t.invoke("query_transactions", arguments);
+    if (result != .ok) {
+        std.debug.print("query_transactions failed: {s}\n", .{body});
+        return error.TestUnexpectedResult;
+    }
+    return (try std.json.parseFromSliceLeaky(std.json.Value, t.arena_state.allocator(), body, .{})).object;
 }
+
+fn transactions(t: *tools.TestRun, arguments: []const u8) ![]const std.json.Value {
+    return (try query(t, arguments)).get("transactions").?.array.items;
+}
+
+/// The transaction id of each returned row, in order.
+fn ids(t: *tools.TestRun, arguments: []const u8) ![]const i64 {
+    const rows = try transactions(t, arguments);
+    const out = try t.arena_state.allocator().alloc(i64, rows.len);
+    for (rows, out) |row, *id| id.* = row.object.get("transaction_id").?.integer;
+    return out;
+}
+
+const expectIds = struct {
+    fn f(expected: []const i64, actual: []const i64) !void {
+        try std.testing.expectEqualSlices(i64, expected, actual);
+    }
+}.f;
 
 test "returns one row per split, newest first" {
     var t = try tools.TestRun.init(.unlocked);
     defer t.deinit();
-    const rows = try t.rows("query_transactions", "{}");
-    var buf: [16]i64 = undefined;
-    try std.testing.expectEqualSlices(i64, &.{ 106, 101, 105, 104, 103, 102, 100, 100, 108, 110, 109 }, transactionIds(rows, &buf));
+    try expectIds(&.{ 106, 101, 105, 104, 103, 102, 100, 100, 108, 110, 109, 112, 111, 111 }, try ids(t, "{}"));
+    const rows = try transactions(t, "{}");
     try tools.expectField(rows[0], "currency", "USD");
     try tools.expectField(rows[8], "currency", "EUR");
     try tools.expectField(rows[6], "category", "Groceries");
     try tools.expectField(rows[6], "parent_category", "Food & Dining");
+    try tools.expectField(rows[6], "category_path", "Food & Dining > Groceries");
     try tools.expectField(rows[6], "note", "weekly shop");
     try tools.expectField(rows[7], "split_note", "coffee beans");
     try tools.expectField(rows[7], "amount", -20.0);
+    try tools.expectField(rows[12], "category_path", "Food & Dining > Groceries > Organic");
+    try tools.expectField(rows[13], "category_path", "Food & Dining");
+    try tools.expectField(rows[3], "category_path", null);
+}
+
+test "reports how many rows matched and their sum, whatever the limit" {
+    var t = try tools.TestRun.init(.unlocked);
+    defer t.deinit();
+    const cut = try query(t, "{\"limit\":\"2\"}");
+    try std.testing.expectEqual(@as(usize, 2), cut.get("transactions").?.array.items.len);
+    try std.testing.expectEqual(@as(i64, 14), cut.get("total_rows").?.integer);
+    try std.testing.expect(cut.get("truncated").?.bool);
+    // One entry per currency, over every matching row, not only those returned.
+    const totals = cut.get("totals").?.array.items;
+    try std.testing.expectEqual(@as(usize, 2), totals.len);
+    try tools.expectField(totals[0], "currency", "EUR");
+    try tools.expectField(totals[0], "amount", -40.0);
+    try tools.expectField(totals[0], "rows", 1);
+    try tools.expectField(totals[1], "currency", "USD");
+    try tools.expectField(totals[1], "amount", 2025.25);
+    try tools.expectField(totals[1], "rows", 13);
+    try tools.expectField(totals[1], "transactions", 11);
+
+    const whole = try query(t, "{\"payee_search\":\"luna\"}");
+    try std.testing.expect(!whole.get("truncated").?.bool);
+    try std.testing.expectEqual(@as(i64, 3), whole.get("total_rows").?.integer);
+    try tools.expectField(whole.get("totals").?.array.items[0], "amount", -60.5);
+
+    const nothing = try query(t, "{\"payee_search\":\"nobody\"}");
+    try std.testing.expectEqual(@as(i64, 0), nothing.get("total_rows").?.integer);
+    try std.testing.expectEqual(@as(usize, 0), nothing.get("totals").?.array.items.len);
+    try std.testing.expectEqual(@as(usize, 0), nothing.get("transactions").?.array.items.len);
 }
 
 test "scheduled transactions are left out" {
     var t = try tools.TestRun.init(.unlocked);
     defer t.deinit();
-    try std.testing.expectEqual(@as(usize, 0), (try t.rows("query_transactions", "{\"text\":\"rent reminder\"}")).len);
+    try expectIds(&.{}, try ids(t, "{\"text\":\"rent reminder\"}"));
 }
 
 test "dates are inclusive and fall back to the entered date" {
     var t = try tools.TestRun.init(.unlocked);
     defer t.deinit();
-    const rows = try t.rows("query_transactions", "{\"start_date\":\"2024-01-20\",\"end_date\":\"2024-01-31\"}");
-    var buf: [16]i64 = undefined;
     // 101 is at 23:00 on the end date; 106 is the next midnight.
-    try std.testing.expectEqualSlices(i64, &.{ 101, 105, 104, 103 }, transactionIds(rows, &buf));
+    try expectIds(&.{ 101, 105, 104, 103 }, try ids(t, "{\"start_date\":\"2024-01-20\",\"end_date\":\"2024-01-31\"}"));
+    const rows = try transactions(t, "{\"start_date\":\"2024-01-20\",\"end_date\":\"2024-01-31\"}");
     try tools.expectField(rows[2], "posted_date", "2024-01-20");
 }
 
-test "filters by account, amount, payee, category and text" {
+test "filters by account, amount, payee and text" {
     var t = try tools.TestRun.init(.unlocked);
     defer t.deinit();
-    var buf: [16]i64 = undefined;
-    try std.testing.expectEqualSlices(i64, &.{ 101, 104 }, transactionIds(try t.rows("query_transactions", "{\"account_names\":[\"Rewards Card\"]}"), &buf));
-    try std.testing.expectEqualSlices(i64, &.{ 101, 104, 108 }, transactionIds(try t.rows("query_transactions", "{\"account_types\":\"creditcard\"}"), &buf));
-    try std.testing.expectEqualSlices(i64, &.{ 106, 101, 103, 100, 109 }, transactionIds(try t.rows("query_transactions", "{\"max_amount\":-45.5}"), &buf));
-    try std.testing.expectEqualSlices(i64, &.{102}, transactionIds(try t.rows("query_transactions", "{\"min_amount\":\"0\"}"), &buf));
-    try std.testing.expectEqualSlices(i64, &.{ 101, 105 }, transactionIds(try t.rows("query_transactions", "{\"payee_search\":\"LUNA\"}"), &buf));
-    try std.testing.expectEqualSlices(i64, &.{ 106, 101, 105, 100, 100, 108 }, transactionIds(try t.rows("query_transactions", "{\"category\":\"food\"}"), &buf));
-    try std.testing.expectEqualSlices(i64, &.{100}, transactionIds(try t.rows("query_transactions", "{\"text\":\"Coffee\"}"), &buf));
-    try std.testing.expectEqualSlices(i64, &.{ 100, 100 }, transactionIds(try t.rows("query_transactions", "{\"text\":\"weekly\"}"), &buf));
+    try expectIds(&.{ 101, 104, 112 }, try ids(t, "{\"account_names\":[\"Rewards Card\"]}"));
+    try expectIds(&.{ 101, 104, 108, 112 }, try ids(t, "{\"account_types\":\"creditcard\"}"));
+    try expectIds(&.{ 106, 101, 103, 100, 109 }, try ids(t, "{\"max_amount\":-45.5}"));
+    try expectIds(&.{ 102, 112 }, try ids(t, "{\"min_amount\":\"0\"}"));
+    try expectIds(&.{ 101, 105, 112 }, try ids(t, "{\"payee_search\":\"LUNA\"}"));
+    try expectIds(&.{100}, try ids(t, "{\"text\":\"Coffee\"}"));
+    try expectIds(&.{ 100, 100 }, try ids(t, "{\"text\":\"weekly\"}"));
+}
+
+test "a category filter includes everything beneath that category" {
+    var t = try tools.TestRun.init(.unlocked);
+    defer t.deinit();
+    try expectIds(&.{ 106, 101, 105, 100, 100, 108, 112, 111, 111 }, try ids(t, "{\"category\":\"food\"}"));
+    // Organic is two levels below Food & Dining and one below Groceries.
+    try expectIds(&.{ 106, 100, 111 }, try ids(t, "{\"category\":\"groceries\"}"));
+    try expectIds(&.{111}, try ids(t, "{\"category\":\"Organic\"}"));
 }
 
 test "non-ASCII search text matches as written; case folding is ASCII-only" {
     var t = try tools.TestRun.init(.unlocked);
     defer t.deinit();
-    var buf: [16]i64 = undefined;
-    try std.testing.expectEqualSlices(i64, &.{ 101, 105 }, transactionIds(try t.rows("query_transactions", "{\"payee_search\":\"café\"}"), &buf));
-    try std.testing.expectEqualSlices(i64, &.{ 101, 105 }, transactionIds(try t.rows("query_transactions", "{\"payee_search\":\"CAFé\"}"), &buf));
-    // SQLite's lower() folds ASCII only, so "É" does not match "é".
-    try std.testing.expectEqual(@as(usize, 0), (try t.rows("query_transactions", "{\"payee_search\":\"CAFÉ\"}")).len);
+    try expectIds(&.{ 101, 105, 112 }, try ids(t, "{\"payee_search\":\"café\"}"));
+    try expectIds(&.{ 101, 105, 112 }, try ids(t, "{\"payee_search\":\"CAFé\"}"));
+    // SQLite's lower() folds ASCII only, so an upper-case É does not match é.
+    try expectIds(&.{}, try ids(t, "{\"payee_search\":\"CAFÉ\"}"));
 }
 
-test "search text is literal, not a LIKE pattern" {
+test "search text is literal: % and _ are not wildcards" {
     var t = try tools.TestRun.init(.unlocked);
     defer t.deinit();
-    try std.testing.expectEqual(@as(usize, 0), (try t.rows("query_transactions", "{\"payee_search\":\"%\"}")).len);
-    try std.testing.expectEqual(@as(usize, 0), (try t.rows("query_transactions", "{\"text\":\"_\"}")).len);
+    try expectIds(&.{}, try ids(t, "{\"payee_search\":\"%\"}"));
+    try expectIds(&.{}, try ids(t, "{\"text\":\"_\"}"));
 }
 
-test "limit is applied and validated" {
+test "limit is validated" {
     var t = try tools.TestRun.init(.unlocked);
     defer t.deinit();
-    try std.testing.expectEqual(@as(usize, 2), (try t.rows("query_transactions", "{\"limit\":\"2\"}")).len);
     const result, const message = try t.invoke("query_transactions", "{\"limit\":0}");
     try std.testing.expectEqual(tools.Result.failed, result);
     try std.testing.expectEqualStrings("Error: 'limit' must be between 1 and 1000, got 0", message);

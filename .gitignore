@@ -5,3 +5,5 @@ build-*/
 docgen_tmp/
 # Holds the user's QUICKEN_DB_PATH; copy from config/mcp.example.json.
 config/mcp.json
+# JetBrains IDE state.
+.idea/

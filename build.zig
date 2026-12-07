@@ -21,13 +21,6 @@ pub fn build(b: *std.Build) void {
     // target and optimize options) will be listed when running `zig build --help`
     // in this directory.
 
-    // This creates a module, which represents a collection of source files alongside
-    // some compilation options, such as optimization mode and linked system libraries.
-    // Zig modules are the preferred way of making Zig code available to consumers.
-    // addModule defines a module that we intend to make available for importing
-    // to our consumers. We must give it a name because a Zig package can expose
-    // multiple modules and consumers will need to be able to specify which
-    // module they want to access.
     // SQLite is linked statically from Homebrew (ADR 0001), so the built
     // binary needs neither Homebrew nor a matching system library at runtime.
     const sqlite_prefix = b.option(
@@ -151,34 +144,50 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&run_mod_tests.step);
     test_step.dependOn(&run_exe_tests.step);
 
+    // install-local and the per-client install steps, ported from
+    // tp-things3-mcp. `install` is taken by the default step (which honours
+    // --prefix), so the fixed-destination copy gets its own name.
+    //
+    // Without HOME (some sandboxes and CI runners) building and testing still
+    // work, and each install step fails with a message instead of running.
+    const home = b.graph.environ_map.get("HOME");
+    var install_local: ?*std.Build.Step = null;
+    var installed_bin: []const u8 = "";
+    if (home) |h| {
+        const bin_dir = b.pathJoin(&.{ h, ".local", "bin" });
+        installed_bin = b.pathJoin(&.{ bin_dir, exe.name });
+
+        const make_bin_dir = b.addSystemCommand(&.{ "mkdir", "-p", bin_dir });
+        make_bin_dir.has_side_effects = true;
+
+        const copy_exe = b.addSystemCommand(&.{ "install", "-m", "755" });
+        copy_exe.addFileArg(exe.getEmittedBin());
+        copy_exe.addArg(installed_bin);
+        copy_exe.has_side_effects = true;
+        copy_exe.step.dependOn(&make_bin_dir.step);
+        b.step("install-local", "Install the server into $HOME/.local/bin").dependOn(&copy_exe.step);
+        install_local = &copy_exe.step;
+
+        const remove_exe = b.addSystemCommand(&.{ "rm", "-f", installed_bin });
+        remove_exe.has_side_effects = true;
+        b.step("uninstall-local", "Remove the server from $HOME/.local/bin").dependOn(&remove_exe.step);
+    } else {
+        const no_home = b.addFail("HOME is not set, so the install and uninstall steps have nowhere to work");
+        for ([_][]const u8{
+            "install-local",          "uninstall-local",
+            "install-claude-desktop", "uninstall-claude-desktop",
+            "install-claude-code",    "uninstall-claude-code",
+            "install-chatgpt",        "uninstall-chatgpt",
+        }) |name| b.step(name, "Unavailable: HOME is not set").dependOn(&no_home.step);
+    }
+    addClientSteps(b, home, installed_bin, install_local, test_step);
+
     // `zig build clean` deletes the project-local install dir and cache so the
     // next build recompiles everything, including dependency modules (compiled
     // dependency artifacts live in the local cache). Paths are pinned to the
     // build root on purpose: a custom `--prefix` (e.g. /usr/local) is never
     // removed. The global package cache (fetched dependency sources, shared
     // across projects) is left alone; it holds sources, not build outputs.
-    // install-local and the per-client install steps, ported from
-    // tp-things3-mcp. `install` is taken by the default step (which honours
-    // --prefix), so the fixed-destination copy gets its own name.
-    const home = b.graph.environ_map.get("HOME") orelse @panic("HOME is not set");
-    const bin_dir = b.pathJoin(&.{ home, ".local", "bin" });
-
-    const make_bin_dir = b.addSystemCommand(&.{ "mkdir", "-p", bin_dir });
-    make_bin_dir.has_side_effects = true;
-
-    const copy_exe = b.addSystemCommand(&.{ "install", "-m", "755" });
-    copy_exe.addFileArg(exe.getEmittedBin());
-    copy_exe.addArg(b.pathJoin(&.{ bin_dir, exe.name }));
-    copy_exe.has_side_effects = true;
-    copy_exe.step.dependOn(&make_bin_dir.step);
-    b.step("install-local", "Install the server into $HOME/.local/bin").dependOn(&copy_exe.step);
-
-    const remove_exe = b.addSystemCommand(&.{ "rm", "-f", b.pathJoin(&.{ bin_dir, exe.name }) });
-    remove_exe.has_side_effects = true;
-    b.step("uninstall-local", "Remove the server from $HOME/.local/bin").dependOn(&remove_exe.step);
-
-    addClientSteps(b, home, b.pathJoin(&.{ bin_dir, exe.name }), &copy_exe.step, test_step);
-
     const clean_step = b.step("clean", "Remove zig-out and .zig-cache for a full rebuild");
     const clean_cmd = b.addSystemCommand(&.{ "rm", "-rf" });
     clean_cmd.addDirectoryArg(b.path("zig-out"));
@@ -203,7 +212,7 @@ pub fn build(b: *std.Build) void {
 /// so the client always points at $HOME/.local/bin/tp_quicken_mcp.
 /// config/mcp.json holds the user's QUICKEN_DB_PATH and is not committed;
 /// copy it from config/mcp.example.json.
-fn addClientSteps(b: *std.Build, home: []const u8, installed_bin: []const u8, install_local: *std.Build.Step, test_step: *std.Build.Step) void {
+fn addClientSteps(b: *std.Build, home_env: ?[]const u8, installed_bin: []const u8, install_local_step: ?*std.Build.Step, test_step: *std.Build.Step) void {
     const helper = b.addExecutable(.{
         .name = "mcp_config",
         .root_module = b.createModule(.{
@@ -215,6 +224,10 @@ fn addClientSteps(b: *std.Build, home: []const u8, installed_bin: []const u8, in
 
     const helper_tests = b.addTest(.{ .root_module = helper.root_module });
     test_step.dependOn(&b.addRunArtifact(helper_tests).step);
+
+    // The helper's tests need no home directory; the steps below do.
+    const home = home_env orelse return;
+    const install_local = install_local_step.?;
 
     // Claude Desktop: mcpServers in its JSON config.
     const desktop_config = b.pathJoin(&.{ home, "Library", "Application Support", "Claude", "claude_desktop_config.json" });

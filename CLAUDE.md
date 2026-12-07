@@ -9,7 +9,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 `list_categories`, `query_transactions` and `spending_by_category`. It has no package
 dependencies. SQLite is linked statically from Homebrew through hand-written `extern`
 declarations in `src/sqlite.zig`, with no headers and no translate-c. `README.md` is the
-user-facing reference, and `docs/adr/` records the design decisions. Much of the plumbing is
+user-facing reference, and `docs/adr/` records the design decisions (ADR 0001's amendments
+hold the rules for what counts as spending, each checked against a real file). Much of the plumbing is
 copied from the sibling projects `../tp-things3-mcp` and `../tp-imap-mcp`, and each file
 names its origin.
 
@@ -59,3 +60,14 @@ Invariants:
   Expected failures are logged at `warn`, and tests that trigger them set
   `std.testing.log_level = .err`.
 - New tools go in `src/tools/<name>.zig` and are registered in `tools.all`.
+- Arguments a tool's `input_schema` does not name are rejected before its handler runs
+  (`Args.rejectUnknown`), so a new argument must be added to the schema too.
+- Quicken categories nest several levels deep. Queries that roll up or filter by category
+  start from `tools.category_tree` (a recursive CTE giving each category's `depth` and
+  `path`); never look only one level up through `ZPARENTCATEGORY`.
+- `query_transactions` returns an object with `total_rows`, `truncated` and per-currency
+  `totals` over every match, because a client that sums a truncated list gets a wrong
+  answer. Keep any new list tool with a row limit to the same shape.
+- Sums never mix currencies: group by `ZACCOUNT.ZCURRENCY`.
+- The version lives in two places that must match: `build.zig.zon` and
+  `mcp.server_version`.

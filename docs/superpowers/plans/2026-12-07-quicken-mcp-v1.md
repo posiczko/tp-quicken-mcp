@@ -2716,7 +2716,7 @@ printf '%s\n' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
   '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_accounts","arguments":{}}}' \
   '{"jsonrpc":"2.0","id":4,"method":"ping"}' \
-| TP_QUICKEN_MCP_AUDIT=0 QUICKEN_DB_PATH="$HOME/sort/2.Areas/finance/<your file>.quicken" ./zig-out/bin/tp_quicken_mcp
+| TP_QUICKEN_MCP_AUDIT=0 QUICKEN_DB_PATH="/path/to/Your Finances.quicken" ./zig-out/bin/tp_quicken_mcp
 otool -L zig-out/bin/tp_quicken_mcp
 ```
 

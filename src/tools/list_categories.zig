@@ -5,8 +5,8 @@ const tools = @import("../tools.zig");
 
 pub const tool: tools.Tool = .{
     .name = "list_categories",
-    .description = "List Quicken categories with their parent category, each parent followed by its " ++
-        "subcategories. Types are expense, income, business_expense, business_income, or other for Quicken's " ++
+    .description = "List Quicken categories as a tree: each category is followed by everything beneath it, with its " ++
+        "parent, its `path` from the top (e.g. \"Food & Dining > Groceries\") and its `depth` (1 = top level). Types are expense, income, business_expense, business_income, or other for Quicken's " ++
         "built-in groups (Transfer, Adjustment, Investments, Uncategorized). Filtering by expense or income " ++
         "includes the business categories of that kind.",
     .input_schema =
@@ -17,17 +17,21 @@ pub const tool: tools.Tool = .{
     .handler = run,
 };
 
-const sql =
+const sql = "WITH RECURSIVE " ++ tools.category_tree ++
+    \\
     \\SELECT json_group_array(json_object(
     \\  'id', c.Z_PK,
     \\  'name', c.ZNAME,
     \\  'internal_name', c.ZINTERNALNAME,
     \\  'type', CASE c.ZTYPE WHEN 1 THEN 'expense' WHEN 2 THEN 'income'
     \\    WHEN 3 THEN 'business_expense' WHEN 4 THEN 'business_income' ELSE 'other' END,
-    \\  'parent_category', p.ZNAME
-    \\) ORDER BY COALESCE(p.ZNAME, c.ZNAME), p.ZNAME IS NOT NULL, c.ZNAME)
+    \\  'parent_category', p.ZNAME,
+    \\  'path', COALESCE(tree.path, c.ZNAME),
+    \\  'depth', tree.depth
+    \\) ORDER BY COALESCE(tree.path, c.ZNAME), c.Z_PK)
     \\FROM ZTAG c
     \\LEFT JOIN ZTAG p ON c.ZPARENTCATEGORY = p.Z_PK
+    \\LEFT JOIN tree ON tree.pk = c.Z_PK
     \\WHERE c.Z_ENT = (SELECT Z_ENT FROM Z_PRIMARYKEY WHERE Z_NAME = 'CategoryTag')
     \\  AND (?1 IS NULL OR c.ZTYPE IN (SELECT value FROM json_each(?1)))
 ;
@@ -50,7 +54,7 @@ test "lists categories, parents before their subcategories, without user tags" {
     var t = try tools.TestRun.init(.unlocked);
     defer t.deinit();
     const rows = try t.rows("list_categories", "{}");
-    const names = [_][]const u8{ "Adjustment", "Client Fees", "Consulting Costs", "Food & Dining", "Groceries", "Restaurants", "Salary", "Transfer", "Credit Card Payment" };
+    const names = [_][]const u8{ "Adjustment", "Client Fees", "Consulting Costs", "Food & Dining", "Groceries", "Organic", "Restaurants", "Salary", "Transfer", "Credit Card Payment" };
     try std.testing.expectEqual(names.len, rows.len);
     for (names, rows) |name, row| try tools.expectField(row, "name", name);
     try tools.expectField(rows[0], "type", "other");
@@ -58,14 +62,20 @@ test "lists categories, parents before their subcategories, without user tags" {
     try tools.expectField(rows[2], "type", "business_expense");
     try tools.expectField(rows[3], "parent_category", null);
     try tools.expectField(rows[4], "parent_category", "Food & Dining");
-    try tools.expectField(rows[6], "type", "income");
-    try tools.expectField(rows[8], "parent_category", "Transfer");
+    try tools.expectField(rows[3], "path", "Food & Dining");
+    try tools.expectField(rows[3], "depth", 1);
+    // Every level is listed under its parent, however deep.
+    try tools.expectField(rows[5], "parent_category", "Groceries");
+    try tools.expectField(rows[5], "path", "Food & Dining > Groceries > Organic");
+    try tools.expectField(rows[5], "depth", 3);
+    try tools.expectField(rows[7], "type", "income");
+    try tools.expectField(rows[9], "parent_category", "Transfer");
 }
 
 test "filters by type, business categories included, and rejects unknown types" {
     var t = try tools.TestRun.init(.unlocked);
     defer t.deinit();
-    try std.testing.expectEqual(@as(usize, 4), (try t.rows("list_categories", "{\"type\":\"expense\"}")).len);
+    try std.testing.expectEqual(@as(usize, 5), (try t.rows("list_categories", "{\"type\":\"expense\"}")).len);
     try std.testing.expectEqual(@as(usize, 2), (try t.rows("list_categories", "{\"type\":\"income\"}")).len);
     const business = try t.rows("list_categories", "{\"type\":\"business_expense\"}");
     try std.testing.expectEqual(@as(usize, 1), business.len);

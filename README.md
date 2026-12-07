@@ -22,6 +22,7 @@ changes anything.
 - [Verify by hand](#verify-by-hand)
 - [Design decisions](#design-decisions)
 - [Credits](#credits)
+- [License](#license)
 
 ## Requirements
 
@@ -115,8 +116,8 @@ one was chosen.
 - **Dates.** Quicken stores each transaction's date at 12:00 UTC, so the date
   the server reports is the date Quicken shows, in any time zone from UTC−12
   to UTC+11.
-- **Spending** is money out (negative splits) in checking and credit card
-  accounts by default. It leaves out:
+- **Spending** is money out (negative splits) minus refunds, in checking and
+  credit card accounts by default. It leaves out:
   - transfers between accounts;
   - card bills paid from checking (Quicken's built-in Transfer → Credit Card
     Payment category), whose purchases are already counted on the card;
@@ -126,7 +127,11 @@ one was chosen.
 - **What the server cannot tell apart.** A card payment filed under one of your
   own categories, or left in Uncategorized, looks like a purchase and is
   counted. Recategorize it in Quicken as Credit Card Payment to drop it from
-  spending. Refunds are not subtracted from spending.
+  spending.
+- **Categories are a tree.** A category's total includes everything beneath
+  it, however deep, and a category filter matches the whole branch.
+- **Totals do not depend on the row limit.** `query_transactions` reports the
+  count and sum of every match next to the rows it returns.
 - **Currencies** are never added together: each currency gets its own row, and
   amounts are not converted.
 - **Business categories** (Quicken's business expense and business income) are
@@ -169,8 +174,10 @@ writing it never fails a tool call. See [ADR 0002](docs/adr/0002-audit-log-of-to
 
 ## Tool reference
 
-Each tool returns a JSON array of objects as its text result. A failure is a
-result with `isError: true` and a message that starts with `Error:`.
+Each tool returns JSON as its text result: an array of objects, or for
+`query_transactions` an object that holds one. A failure is a result with
+`isError: true` and a message that starts with `Error:`; see
+[Error messages](#error-messages).
 
 ### Conventions
 
@@ -202,11 +209,13 @@ computed from transactions.
 |---|---|---|
 | `type` | `expense`, `income`, `business_expense` or `business_income` | Only categories of this type. `expense` and `income` include their business counterparts. |
 
-Each row has `id`, `name`, `internal_name`, `type` and `parent_category`. The
-type is `expense`, `income`, `business_expense`, `business_income`, or `other`
-for Quicken's built-in groups (Transfer, Adjustment, Investments and
-Uncategorized). Each parent comes first, followed by its
-subcategories. User tags are not categories and are not listed.
+Categories form a tree that can be several levels deep. Each row has `id`,
+`name`, `internal_name`, `type`, `parent_category`, `path` (from the top, such
+as `Food & Dining > Groceries`) and `depth` (1 for a top-level category). Each
+category is followed by everything beneath it. The type is `expense`, `income`,
+`business_expense`, `business_income`, or `other` for Quicken's built-in groups
+(Transfer, Adjustment, Investments and Uncategorized). User tags are not
+categories and are not listed.
 
 ### `query_transactions`
 
@@ -217,14 +226,31 @@ subcategories. User tags are not categories and are not listed.
 | `account_names` | list of strings | Only these accounts, by exact name |
 | `min_amount`, `max_amount` | number | Split amount bounds (`max_amount: -100` means outflows of 100 or more) |
 | `payee_search` | string | Payee contains this |
-| `category` | string | Category or parent category contains this |
+| `category` | string | Category path contains this: that category and everything beneath it |
 | `text` | string | Payee, transaction note or split note contains this |
-| `limit` | integer 1–1000 | Maximum rows (default 100) |
+| `limit` | integer 1–1000 | Maximum rows returned (default 100) |
 
-The result has one row per split, newest first: `transaction_id`,
-`posted_date`, `account_name`, `account_type`, `currency`, `payee`, `category`,
-`parent_category`, `amount`, `note` (the whole transaction's memo) and
-`split_note` (that split's memo). A split transaction appears once per category.
+The result is an object, so that a row limit can never hide the real total:
+
+```json
+{
+  "total_rows": 258,
+  "truncated": true,
+  "totals": [{"currency": "USD", "amount": -1234.56, "rows": 258, "transactions": 250}],
+  "transactions": [{"transaction_id": 1, "posted_date": "2026-11-28", "…": "…"}]
+}
+```
+
+- `transactions` holds at most `limit` rows, newest first.
+- `total_rows` counts every match, and `truncated` is true when some were cut
+  off by `limit`.
+- `totals` sums **every** matching row, per currency. Use it for sums; do not
+  add up `transactions`, which may be incomplete.
+
+There is one row per split, so a split transaction appears once per category.
+Each row has `transaction_id`, `posted_date`, `account_name`, `account_type`,
+`currency`, `payee`, `category`, `parent_category`, `category_path`, `amount`,
+`note` (the whole transaction's memo) and `split_note` (that split's memo).
 Scheduled transactions (reminders that have not happened yet) are left out.
 
 ### `spending_by_category`
@@ -234,21 +260,44 @@ Scheduled transactions (reminders that have not happened yet) are left out.
 | `start_date`, `end_date` | `YYYY-MM-DD`, required | Date range, inclusive |
 | `account_types` | list of strings | Default `["CHECKING","CREDITCARD"]` |
 | `account_names` | list of strings | Accounts by exact name; overrides `account_types` |
-| `group_by` | `parent_category` (default) or `category` | Grouping level |
+| `level` | integer 1–32 | Depth of the category tree to group at. 1 (default) is top-level categories, 2 their subcategories, and so on. |
+| `category` | string | Only categories whose path contains this: that category and everything beneath it |
 
-Each row has `category`, `currency`, `total_amount` and `transaction_count`,
-largest spending first. Each currency gets its own row, so a category with
-spending in two currencies appears twice and totals never mix currencies. Only
-money out counts. These are left out:
+Each row has `category`, `category_path`, `currency`, `total_amount`, `refunds`
+and `transaction_count`, largest spending first.
+
+- **Levels.** A row includes everything beneath its category. Spending filed
+  on a category shallower than `level` keeps its own row, so rows never
+  overlap, and the rows of any level add up to the same total. To drill down,
+  raise `level` and name the branch: `{"level": 3, "category": "Housing"}`.
+- **Refunds.** `total_amount` is money out minus refunds, as in Quicken's
+  reports. A refund is money back on an expense or business expense category,
+  and `refunds` shows how much of it the row contains. A row holding only a
+  refund has a positive total.
+- **Currencies.** Each currency gets its own row, so a category with spending
+  in two currencies appears twice and totals never mix currencies.
+
+These are left out:
 
 - transfers between accounts;
 - Quicken's built-in Transfer categories, such as Credit Card Payment, since the
   purchases a card bill pays for are already counted on the card;
 - balance adjustments (the built-in Adjustment category);
-- scheduled transactions, transactions excluded from reports, and income.
+- scheduled transactions and transactions excluded from reports;
+- money coming in on anything but an expense category, such as income.
 
 Spending with no category is kept as `(Uncategorized)`. Quicken's own
 Uncategorized category is kept too, because it holds real purchases.
+
+### Error messages
+
+| Message | Meaning |
+|---|---|
+| `no Quicken file is configured` | Set `QUICKEN_DB_PATH` or pass `--db`. |
+| `the configured Quicken file was not found` | The path does not exist. |
+| `the Quicken data is locked` | Quicken is not running with this file open. Open it and ask again. |
+| `Quicken is saving its data right now` | A read met a save in progress. Ask again. |
+| `unknown argument '…'. Valid arguments: …` | A misspelled or unsupported argument. It is rejected, because a filter that was silently dropped would return everything. |
 
 ## Verify by hand
 
@@ -281,3 +330,10 @@ audit log.
   for the ideas of account balances and a free-text search.
 - The SQLite wrapper, MCP layer, argument parsing, audit log and install steps
   come from the sibling projects tp-things3-mcp and tp-imap-mcp.
+
+## License
+
+Copyright Pawel Osiczko. The repository does not yet contain a license file.
+
+The SQL ported from dweekly/quicken-mac-mcp is used under the MIT License; its
+notice is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -40,7 +40,7 @@ pub fn call(conn: *Connection, arena: Allocator, name: []const u8, arguments: ?j
         .object => |o| o,
         else => null,
     } else null };
-    const text = tool.handler(conn, arena, &args) catch |err| {
+    const text = run(tool, conn, arena, &args) catch |err| {
         try out.writeAll("Error: ");
         switch (err) {
             error.InvalidArgument => try out.writeAll(args.problem),
@@ -48,6 +48,7 @@ pub fn call(conn: *Connection, arena: Allocator, name: []const u8, arguments: ?j
             error.DatabaseNotFound => try out.writeAll("the configured Quicken file was not found. Check QUICKEN_DB_PATH."),
             error.DatabaseUnreadable => try out.writeAll("the configured Quicken file could not be opened."),
             error.QuickenNotRunning => try out.writeAll("the Quicken data is locked. Open this file in Quicken for Mac, then try again."),
+            error.DatabaseBusy, error.SqliteBusy => try out.writeAll("Quicken is saving its data right now. Try again in a moment."),
             else => {
                 std.log.err("tool {s} failed: {t}", .{ name, err });
                 try out.print("{s} failed: {t}", .{ name, err });
@@ -59,12 +60,34 @@ pub fn call(conn: *Connection, arena: Allocator, name: []const u8, arguments: ?j
     return .ok;
 }
 
+fn run(tool: *const Tool, conn: *Connection, arena: Allocator, args: *Args) ![]const u8 {
+    try args.rejectUnknown(tool.input_schema);
+    return tool.handler(conn, arena, args);
+}
+
 pub fn find(name: []const u8) ?*const Tool {
     for (&all) |*tool| {
         if (std.mem.eql(u8, tool.name, name)) return tool;
     }
     return null;
 }
+
+/// A recursive CTE over Quicken's category tree, for use after
+/// `WITH RECURSIVE`: one row per category with its depth (1 for a top-level
+/// category) and its path from the top, e.g. "Food & Dining > Groceries".
+/// Categories nest several levels deep, so one look at the parent is not
+/// enough to roll spending up or to filter by an ancestor.
+pub const category_tree =
+    \\tree(pk, depth, path) AS (
+    \\  SELECT Z_PK, 1, ZNAME FROM ZTAG
+    \\  WHERE ZPARENTCATEGORY IS NULL
+    \\    AND Z_ENT = (SELECT Z_ENT FROM Z_PRIMARYKEY WHERE Z_NAME = 'CategoryTag')
+    \\  UNION ALL
+    \\  SELECT c.Z_PK, tree.depth + 1, tree.path || ' > ' || c.ZNAME
+    \\  FROM ZTAG c JOIN tree ON c.ZPARENTCATEGORY = tree.pk
+    \\  WHERE tree.depth < 32
+    \\)
+;
 
 /// Runs `sql` and returns its single JSON text result. Every tool query
 /// ends in json_group_array, which yields "[]" rather than no row.
@@ -88,6 +111,21 @@ pub const Args = struct {
     pub fn fail(a: *Args, comptime fmt: []const u8, args: anytype) error{ InvalidArgument, OutOfMemory } {
         a.problem = try a.arena.print(fmt, args);
         return error.InvalidArgument;
+    }
+
+    /// Fails on an argument the tool's schema does not name. A misspelled
+    /// filter that was silently dropped would return everything and look
+    /// like a filtered result.
+    fn rejectUnknown(a: *Args, input_schema: []const u8) !void {
+        const map = a.map orelse return;
+        const schema = try json.parseFromSliceLeaky(json.Value, a.arena, input_schema, .{});
+        const known = schema.object.get("properties").?.object;
+        var it = map.iterator();
+        while (it.next()) |entry| {
+            if (known.contains(entry.key_ptr.*)) continue;
+            const names = try std.mem.join(a.arena, ", ", known.keys());
+            return a.fail("unknown argument '{s}'. Valid arguments: {s}", .{ entry.key_ptr.*, names });
+        }
     }
 
     pub fn string(a: *Args, name: []const u8) !?[]const u8 {
@@ -291,6 +329,26 @@ test "numbers too large for an integer are argument errors, not crashes" {
     }
 }
 
+test "unknown argument names are rejected, with the valid ones listed" {
+    var conn: Connection = .{ .io = std.testing.io, .gpa = std.testing.allocator, .configured_path = null };
+    defer conn.deinit();
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var out: Writer.Allocating = .init(arena);
+
+    // A dropped filter would return everything and look like a filtered result.
+    const args = try json.parseFromSliceLeaky(json.Value, arena, "{\"payee\":\"Costco\",\"limit\":5}", .{});
+    try std.testing.expectEqual(Result.failed, (try call(&conn, arena, "query_transactions", args, &out.writer)).?);
+    try std.testing.expectEqualStrings("Error: unknown argument 'payee'. Valid arguments: start_date, end_date, account_types, " ++
+        "account_names, min_amount, max_amount, payee_search, category, text, limit", out.written());
+
+    var none: Writer.Allocating = .init(arena);
+    const empty = try json.parseFromSliceLeaky(json.Value, arena, "{\"x\":1}", .{});
+    try std.testing.expectEqual(Result.failed, (try call(&conn, arena, "list_accounts", empty, &none.writer)).?);
+    try std.testing.expectEqualStrings("Error: unknown argument 'x'. Valid arguments: account_type", none.written());
+}
+
 test "connection problems become readable tool errors" {
     var conn: Connection = .{ .io = std.testing.io, .gpa = std.testing.allocator, .configured_path = null };
     defer conn.deinit();
@@ -305,6 +363,24 @@ test "connection problems become readable tool errors" {
     const result, const text = try t.invoke("list_accounts", "{}");
     try std.testing.expectEqual(Result.failed, result);
     try std.testing.expect(std.mem.startsWith(u8, text, "Error: the Quicken data is locked."));
+}
+
+test "a query that meets a write in progress asks to try again" {
+    std.testing.log_level = .err;
+    defer std.testing.log_level = .warn;
+    var t = try TestRun.init(.unlocked);
+    defer t.deinit();
+    t.conn.busy_timeout_ms = 0;
+    _ = try t.rows("list_accounts", "{}");
+
+    const writer = try @import("sqlite.zig").Db.open(t.bundle.data_path, .read_write_create);
+    defer writer.close();
+    try writer.exec("BEGIN EXCLUSIVE");
+    const result, const text = try t.invoke("list_accounts", "{}");
+    try std.testing.expectEqual(Result.failed, result);
+    try std.testing.expectEqualStrings("Error: Quicken is saving its data right now. Try again in a moment.", text);
+    try writer.exec("COMMIT");
+    _ = try t.rows("list_accounts", "{}");
 }
 
 test "unknown tools return null" {

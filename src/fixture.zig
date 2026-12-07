@@ -11,6 +11,7 @@ const sqlite = @import("sqlite.zig");
 ///   726969600 = 2024-01-15   727401600 = 2024-01-20   727574400 = 2024-01-22
 ///   728352000 = 2024-01-31   728434800 = 2024-01-31 23:00
 ///   728438400 = 2024-02-01   724291200 = 2023-12-15   723859200 = 2023-12-10
+///   723427200 = 2023-12-05
 pub const unlocked_sql =
     \\CREATE TABLE Z_PRIMARYKEY (Z_ENT INTEGER PRIMARY KEY, Z_NAME VARCHAR, Z_SUPER INTEGER, Z_MAX INTEGER);
     \\INSERT INTO Z_PRIMARYKEY VALUES (16, 'CashFlowTransactionEntry', 0, 0), (76, 'CategoryTag', 75, 0), (77, 'UserTag', 75, 0),
@@ -38,7 +39,9 @@ pub const unlocked_sql =
     \\  (16, 76, 0, 15, 'Credit Card Payment', 'Credit Card Payment'),
     \\  (17, 76, 0, NULL, 'Adjustment', 'Adjustment'),
     \\  (18, 76, 3, NULL, 'consulting', 'Consulting Costs'),
-    \\  (19, 76, 4, NULL, 'client fees', 'Client Fees');
+    \\  (19, 76, 4, NULL, 'client fees', 'Client Fees'),
+    \\  -- A third level: Food & Dining > Groceries > Organic.
+    \\  (20, 76, 1, 11, 'organic', 'Organic');
     \\
     \\CREATE TABLE ZUSERPAYEE (Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, ZINTERNALNAME VARCHAR, ZNAME VARCHAR);
     \\INSERT INTO ZUSERPAYEE VALUES (20, 1, NULL, 'Whole Foods'), (21, 1, NULL, 'Café Luna'),
@@ -62,7 +65,11 @@ pub const unlocked_sql =
     \\  (108, 80, 0, 4, NULL, NULL, 24, 724291200, 724291200, NULL),
     \\  -- A card bill paid from checking and a balance adjustment: not spending.
     \\  (109, 80, 0, 1, NULL, NULL, 25, 723859200, 723859200, NULL),
-    \\  (110, 80, 0, 1, NULL, NULL, NULL, 723859200, 723859200, NULL);
+    \\  (110, 80, 0, 1, NULL, NULL, NULL, 723859200, 723859200, NULL),
+    \\  -- Spending on a third-level category and directly on a top-level one,
+    \\  -- then a refund on the card.
+    \\  (111, 80, 0, 1, NULL, NULL, 20, 723427200, 723427200, NULL),
+    \\  (112, 80, 0, 2, NULL, NULL, 21, 723427200, 723427200, 'refund');
     \\
     \\CREATE TABLE ZCASHFLOWTRANSACTIONENTRY (Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, ZCATEGORYTAG INTEGER,
     \\  ZPARENT INTEGER, ZAMOUNT DECIMAL, ZNOTE VARCHAR, ZTRANSFER VARCHAR);
@@ -78,7 +85,10 @@ pub const unlocked_sql =
     \\  (1008, 16, 11, 107, -999.0, NULL, NULL),
     \\  (1009, 16, 12, 108, -40.0, NULL, NULL),
     \\  (1010, 16, 16, 109, -200.0, NULL, NULL),
-    \\  (1011, 16, 17, 110, -5.0, NULL, NULL);
+    \\  (1011, 16, 17, 110, -5.0, NULL, NULL),
+    \\  (1012, 16, 20, 111, -30.0, NULL, NULL),
+    \\  (1013, 16, 12, 112, 15.0, NULL, NULL),
+    \\  (1014, 16, 10, 111, -7.0, NULL, NULL);
 ;
 
 /// What `<bundle>/data` holds while Quicken is closed: Core Data metadata
@@ -145,7 +155,7 @@ test "fixture builds both shapes" {
     defer unlocked.deinit(std.testing.allocator);
     const db = try sqlite.Db.open(unlocked.data_path, .read_only);
     defer db.close();
-    try std.testing.expectEqual(@as(?i64, 12), try db.queryInt("SELECT count(*) FROM ZCASHFLOWTRANSACTIONENTRY", &.{}));
+    try std.testing.expectEqual(@as(?i64, 15), try db.queryInt("SELECT count(*) FROM ZCASHFLOWTRANSACTIONENTRY", &.{}));
 
     var stub = try TempBundle.create(std.testing.allocator, .locked_stub);
     defer stub.deinit(std.testing.allocator);

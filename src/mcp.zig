@@ -16,7 +16,8 @@ pub const Context = struct {
 };
 
 pub const server_name = "tp-quicken-mcp";
-pub const server_version = "0.1.0";
+/// Keep in step with `.version` in build.zig.zon.
+pub const server_version = "0.2.0";
 const instructions = "Read-only access to Quicken for Mac data. Quicken must be running with the file open.";
 
 /// Newest first. We answer with the client's version when we know it,

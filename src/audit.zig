@@ -127,13 +127,19 @@ fn cut(arena: Allocator, s: []const u8) Allocator.Error![]const u8 {
     return try arena.print("{s}… [{d} bytes]", .{ s[0..end], s.len });
 }
 
-/// The result as logged: its size and, for a JSON array, its length (as
-/// tp-imap-mcp logs reads).
+/// The result as logged: its size and its number of rows (as tp-imap-mcp
+/// logs reads). The rows are a JSON array, or the `transactions` array of
+/// query_transactions' result object.
 fn loggedResult(arena: Allocator, result: []const u8) Allocator.Error!Value {
     var o: ObjectMap = .empty;
     try o.put(arena, "bytes", .{ .integer = @intCast(result.len) });
     const parsed: ?Value = std.json.parseFromSliceLeaky(Value, arena, result, .{}) catch null;
-    if (parsed) |p| if (p == .array) try o.put(arena, "items", .{ .integer = @intCast(p.array.items.len) });
+    const rows: ?Value = if (parsed) |p| switch (p) {
+        .array => p,
+        .object => |obj| obj.get("transactions"),
+        else => null,
+    } else null;
+    if (rows) |r| if (r == .array) try o.put(arena, "items", .{ .integer = @intCast(r.array.items.len) });
     return .{ .object = o };
 }
 
@@ -249,6 +255,12 @@ test "entry: long arrays and strings in arguments are summarized" {
     const m = try entry(a, 0, 1, "query_transactions", try parseArgs(a, names.items), .{ .ok = "[]" });
     try testing.expect(std.mem.find(u8, m, "\"account_names\":{\"count\":12,\"first\":[\"A1\",\"A2\",\"A3\",\"A4\",\"A5\",\"A6\",\"A7\",\"A8\",\"A9\",\"A10\"]}") != null);
     try testing.expect(std.mem.find(u8, m, "\"result\":{\"bytes\":2,\"items\":0}") != null);
+
+    // query_transactions answers with an object; its rows are still counted,
+    // and its totals never reach the log.
+    const q = try entry(a, 0, 1, "query_transactions", null, .{ .ok = "{\"total_rows\":9,\"totals\":[{\"amount\":-12.5}],\"transactions\":[{},{}]}" });
+    try testing.expect(std.mem.find(u8, q, "\"items\":2}") != null);
+    try testing.expect(std.mem.find(u8, q, "12.5") == null);
 
     const long: [600]u8 = @splat('x');
     const text = try std.mem.concat(a, u8, &.{ "{\"text\":\"", &long, "\"}" });

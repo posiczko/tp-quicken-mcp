@@ -1,7 +1,7 @@
 # 1. Native, read-only Quicken for Mac MCP server in Zig (v1)
 
 - **Date:** 2026-12-07
-- **Status:** Accepted (amended 2026-12-07: reuse, JSON results, install targets; currencies, scheduled transactions, built-in categories)
+- **Status:** Accepted (amended 2026-12-07: reuse, JSON results, install targets; currencies, scheduled transactions, built-in categories; category tree, totals, refunds)
 
 ## Context
 
@@ -220,3 +220,51 @@ A card payment filed under a user category, or left uncategorized, still
 counts: the server cannot tell it from a purchase. The tests' fixture has a
 scheduled reminder, a euro credit card, a card payment, an adjustment and
 business categories so these rules stay pinned.
+
+## Amendment (2026-12-07): category tree, totals that survive the limit, refunds
+
+Made after a second review that probed a real file for what the code assumed.
+The file's categories nest four levels deep, and its database uses a rollback
+journal rather than WAL.
+
+- **Categories are a tree, not parent and child.** The ported SQL looked one
+  level up (`ZPARENTCATEGORY`). On a deep tree that gives rows at mixed
+  levels: spending filed directly on a mid-level category was counted in its
+  parent's row and missing from its own, so no row held that category's real
+  total. A shared recursive CTE (`tools.category_tree`) now gives every
+  category its depth and its path from the top.
+  - `spending_by_category` replaces `group_by` with `level` (default 1, the
+    top-level categories). A split is grouped under its ancestor at that
+    depth, or under its own category when that is shallower. Rows therefore
+    never overlap, and every level sums to the same total. A new `category`
+    argument narrows to one branch, which is how a client drills down.
+  - `query_transactions` and `list_categories` return the path, and the
+    `category` filter matches the path, so it covers the whole branch.
+  - Rejected: keeping `group_by: parent_category`. Its totals cannot be made
+    consistent on a tree deeper than two levels.
+- **`query_transactions` returns an object, not an array.** It holds
+  `transactions` (at most `limit` rows), `total_rows`, `truncated`, and
+  `totals`: the sum, row count and transaction count of every match, per
+  currency. With a bare array, a client that asked for one payee's spending
+  got the first 100 rows of 258 and no sign that the rest existed, and summed
+  them. The object costs one changed result shape; the audit log still
+  records the number of rows returned.
+- **Unknown arguments are errors.** A misspelled filter (`payee` for
+  `payee_search`) used to be ignored, returning everything as if filtered.
+  Arguments are now checked against the tool's own `input_schema` before the
+  handler runs, and the error lists the valid names.
+- **Refunds are netted.** Spending counts negative splits, plus positive
+  splits on expense and business expense categories (`ZTYPE` 1 and 3), as
+  Quicken's reports do. Each row also reports its `refunds`. Money in on an
+  income category or with no category is not a refund and is not counted.
+- **A save in progress is not "locked".** With a rollback journal a read can
+  meet Quicken's write lock. SQLite's busy result is now told apart from the
+  locked stub and reported as "Quicken is saving its data right now", instead
+  of telling the user to open a file that is already open.
+
+Consequences: three result shapes changed in one day (`group_by` removed,
+`query_transactions` wrapped in an object, new fields on category rows), so
+the version moves to 0.2.0. Clients that named `group_by` now get an
+unknown-argument error that lists `level`. The tree query runs on every
+category-aware call; on the real file (375 categories, 26,000 transactions)
+the slowest call measured took under 100 ms.

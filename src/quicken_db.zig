@@ -18,6 +18,8 @@ pub const Error = error{
     /// The file is the locked stub (or encrypted): Quicken is not running
     /// with this file open.
     QuickenNotRunning,
+    /// Quicken holds a write lock right now; the next call may succeed.
+    DatabaseBusy,
 };
 
 pub const Connection = struct {
@@ -28,6 +30,8 @@ pub const Connection = struct {
     data_path: ?[:0]u8 = null,
     db: ?sqlite.Db = null,
     inode: Io.File.INode = undefined,
+    /// How long a query waits while Quicken is writing. Tests set 0.
+    busy_timeout_ms: c_int = 2000,
 
     pub fn deinit(c: *Connection) void {
         c.close();
@@ -53,10 +57,9 @@ pub const Connection = struct {
         if (c.db) |db| return db;
 
         const db = sqlite.Db.open(path, .read_only) catch return error.DatabaseUnreadable;
-        if (!hasQuickenData(db)) {
-            db.close();
-            return error.QuickenNotRunning;
-        }
+        errdefer db.close();
+        db.setBusyTimeout(c.busy_timeout_ms);
+        if (!try hasQuickenData(db)) return error.QuickenNotRunning;
         c.db = db;
         c.inode = stat.inode;
         return db;
@@ -81,8 +84,13 @@ pub fn resolveDataPath(gpa: Allocator, io: Io, configured: []const u8) (Error ||
 
 /// The stub Quicken leaves behind has Core Data metadata but no ZACCOUNT;
 /// an encrypted file fails to query at all.
-fn hasQuickenData(db: sqlite.Db) bool {
-    const n = db.queryInt("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'ZACCOUNT'", &.{}) catch return false;
+fn hasQuickenData(db: sqlite.Db) error{DatabaseBusy}!bool {
+    const n = db.queryInt("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'ZACCOUNT'", &.{}) catch |err| switch (err) {
+        // Quicken's database uses a rollback journal, so a save in progress
+        // blocks readers. That is not the locked stub.
+        error.SqliteBusy => return error.DatabaseBusy,
+        else => return false,
+    };
     return (n orelse 0) > 0;
 }
 
@@ -146,6 +154,23 @@ test "an encrypted data file counts as locked" {
     var c = connect(bundle.bundle_path);
     defer c.deinit();
     try std.testing.expectError(error.QuickenNotRunning, c.get());
+}
+
+test "a database busy with a write is reported as busy, not as locked" {
+    std.testing.log_level = .err;
+    defer std.testing.log_level = .warn;
+    var bundle = try fixture.TempBundle.create(std.testing.allocator, .unlocked);
+    defer bundle.deinit(std.testing.allocator);
+    const writer = try sqlite.Db.open(bundle.data_path, .read_write_create);
+    defer writer.close();
+    try writer.exec("BEGIN EXCLUSIVE");
+
+    var c = connect(bundle.bundle_path);
+    defer c.deinit();
+    c.busy_timeout_ms = 0;
+    try std.testing.expectError(error.DatabaseBusy, c.get());
+    try writer.exec("COMMIT");
+    _ = try c.get();
 }
 
 test "follows Quicken closing and reopening the file" {

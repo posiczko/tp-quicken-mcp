@@ -15,6 +15,7 @@ const StmtHandle = opaque {};
 const SQLITE_OK = 0;
 const SQLITE_ROW = 100;
 const SQLITE_DONE = 101;
+const SQLITE_BUSY = 5;
 const SQLITE_NULL = 5;
 const SQLITE_OPEN_READONLY = 0x00000001;
 const SQLITE_OPEN_READWRITE = 0x00000002;
@@ -41,7 +42,20 @@ extern "c" fn sqlite3_column_int64(stmt: *StmtHandle, col: c_int) i64;
 extern "c" fn sqlite3_column_text(stmt: *StmtHandle, col: c_int) ?[*]const u8;
 extern "c" fn sqlite3_column_bytes(stmt: *StmtHandle, col: c_int) c_int;
 
-pub const Error = error{ SqliteOpen, SqlitePrepare, SqliteBind, SqliteStep, SqliteExec };
+pub const Error = error{
+    SqliteOpen,
+    SqlitePrepare,
+    SqliteBind,
+    SqliteStep,
+    SqliteExec,
+    /// Another connection holds a lock, for longer than the busy timeout.
+    SqliteBusy,
+};
+
+/// Extended result codes keep the primary code in their low byte.
+fn isBusy(rc: c_int) bool {
+    return rc & 0xff == SQLITE_BUSY;
+}
 
 /// The linked SQLite version, e.g. "3.54.1".
 pub fn version() []const u8 {
@@ -72,6 +86,11 @@ pub const Db = struct {
         return .{ .handle = handle.? };
     }
 
+    /// How long a statement waits for another connection's lock.
+    pub fn setBusyTimeout(db: Db, ms: c_int) void {
+        _ = sqlite3_busy_timeout(db.handle, ms);
+    }
+
     pub fn close(db: Db) void {
         _ = sqlite3_close_v2(db.handle);
     }
@@ -86,9 +105,10 @@ pub const Db = struct {
 
     pub fn prepare(db: Db, sql: []const u8) Error!Stmt {
         var stmt: ?*StmtHandle = null;
-        if (sqlite3_prepare_v2(db.handle, sql.ptr, @intCast(sql.len), &stmt, null) != SQLITE_OK) {
+        const rc = sqlite3_prepare_v2(db.handle, sql.ptr, @intCast(sql.len), &stmt, null);
+        if (rc != SQLITE_OK) {
             log.warn("sqlite prepare failed: {s}", .{sqlite3_errmsg(db.handle)});
-            return error.SqlitePrepare;
+            return if (isBusy(rc)) error.SqliteBusy else error.SqlitePrepare;
         }
         return .{ .handle = stmt.?, .db = db.handle };
     }
@@ -148,9 +168,9 @@ pub const Stmt = struct {
         return switch (sqlite3_step(stmt.handle)) {
             SQLITE_ROW => true,
             SQLITE_DONE => false,
-            else => {
+            else => |rc| {
                 log.warn("sqlite step failed: {s}", .{sqlite3_errmsg(stmt.db)});
-                return error.SqliteStep;
+                return if (isBusy(rc)) error.SqliteBusy else error.SqliteStep;
             },
         };
     }
