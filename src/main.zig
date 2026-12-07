@@ -1,71 +1,124 @@
-const std = @import("std");
-const Io = std.Io;
+//! tp-quicken-mcp: speaks MCP over stdio; logs go to stderr. The line loop
+//! is ported from tp-things3-mcp's src/main.zig.
 
-const tp_quicken_mcp = @import("tp_quicken_mcp");
+const std = @import("std");
+const lib = @import("tp_quicken_mcp");
+const mcp = lib.mcp;
+const audit = lib.audit;
+
+pub const std_options: std.Options = .{
+    .log_level = .info,
+};
+
+const usage =
+    \\usage: tp_quicken_mcp [--db <path>]
+    \\
+    \\Serves MCP over stdio. The Quicken file is --db, or else QUICKEN_DB_PATH:
+    \\a .quicken bundle or the data file inside it.
+    \\
+;
 
 pub fn main(init: std.process.Init) !void {
-    // Prints to stderr, unbuffered, ignoring potential errors.
-    std.debug.print("All your {s} are belong to us.\n", .{"codebase"});
+    const io = init.io;
+    const gpa = init.gpa;
 
-    // This is appropriate for anything that lives as long as the process.
-    const arena: std.mem.Allocator = init.arena.allocator();
+    const args = try init.minimal.args.toSlice(init.arena.allocator());
+    const db_path = dbPath(args, init.environ_map) catch {
+        std.debug.print("{s}", .{usage});
+        std.process.exit(2);
+    };
 
-    // Accessing command line arguments:
-    const args = try init.minimal.args.toSlice(arena);
-    for (args) |arg| {
-        std.log.info("arg: {s}", .{arg});
+    var conn: lib.tools.Connection = .{ .io = io, .gpa = gpa, .configured_path = db_path };
+    defer conn.deinit();
+    var ctx: mcp.Context = .{ .conn = &conn };
+
+    var diag_buf: [256]u8 = undefined;
+    var diag: std.Io.Writer = .fixed(&diag_buf);
+    const audit_path = audit.path(init.arena.allocator(), init.environ_map, &diag) catch |err| switch (err) {
+        error.InvalidConfig => {
+            std.log.err("{s}", .{diag.buffered()});
+            std.process.exit(1);
+        },
+        error.OutOfMemory => return err,
+    };
+    var audit_log: audit.Log = undefined;
+    if (audit_path) |path| {
+        audit_log = .{ .path = path };
+        // A missing directory only means unlogged calls; Log.append warns once.
+        audit.makePath(gpa, std.fs.path.dirname(path) orelse "/") catch {};
+        ctx.audit = &audit_log;
     }
 
-    // In order to do I/O operations need an `Io` instance.
-    const io = init.io;
+    var in_buf: [64 * 1024]u8 = undefined;
+    var stdin = std.Io.File.stdin().reader(io, &in_buf);
+    var out_buf: [64 * 1024]u8 = undefined;
+    var stdout = std.Io.File.stdout().writer(io, &out_buf);
 
-    // Stdout is for the actual output of your application, for example if you
-    // are implementing gzip, then only the compressed bytes should be sent to
-    // stdout, not any debugging messages.
-    var stdout_buffer: [1024]u8 = undefined;
-    var stdout_file_writer: Io.File.Writer = .init(.stdout(), io, &stdout_buffer);
-    const stdout_writer = &stdout_file_writer.interface;
+    // Messages can exceed the read buffer, so lines are gathered into a
+    // growable buffer.
+    var line: std.Io.Writer.Allocating = .init(gpa);
+    defer line.deinit();
 
-    try tp_quicken_mcp.printAnotherMessage(stdout_writer);
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
 
-    try stdout_writer.flush(); // Don't forget to flush!
+    std.log.info("{s} {s} ready on stdio (SQLite {s}); Quicken file: {s}; audit: {s}", .{
+        mcp.server_name,
+        mcp.server_version,
+        lib.sqlite.version(),
+        if (db_path == null) "not configured, set QUICKEN_DB_PATH" else "configured",
+        audit_path orelse "off",
+    });
+
+    while (true) {
+        line.clearRetainingCapacity();
+        _ = stdin.interface.streamDelimiter(&line.writer, '\n') catch |err| switch (err) {
+            error.EndOfStream => if (line.written().len == 0) break,
+            else => return err,
+        };
+        // Skip the delimiter; at end of stream there is none.
+        stdin.interface.toss(@min(stdin.interface.bufferedLen(), 1));
+
+        const message = std.mem.trim(u8, line.written(), " \t\r\n");
+        if (message.len == 0) continue;
+
+        _ = arena_state.reset(.retain_capacity);
+        respond(&ctx, arena_state.allocator(), message, &stdout.interface) catch |err| switch (err) {
+            // The client closed its end of the pipe; nobody is listening.
+            error.WriteFailed => break,
+            else => return err,
+        };
+    }
 }
 
-test "simple test" {
-    const gpa = std.testing.allocator;
-    var list: std.ArrayList(i32) = .empty;
-    defer list.deinit(gpa); // Try commenting this out and see if zig detects the memory leak!
-    try list.append(gpa, 42);
-    try std.testing.expectEqual(@as(i32, 42), list.pop());
+fn respond(ctx: *mcp.Context, arena: std.mem.Allocator, message: []const u8, out: *std.Io.Writer) !void {
+    try mcp.handleMessage(ctx, arena, message, out);
+    try out.flush();
 }
 
-test "fuzz example" {
-    try std.testing.fuzz({}, testOne, .{});
+/// `--db <path>` wins over QUICKEN_DB_PATH; null when neither is set.
+fn dbPath(args: []const [:0]const u8, environ: *const std.process.Environ.Map) error{Usage}!?[]const u8 {
+    var path: ?[]const u8 = environ.get("QUICKEN_DB_PATH");
+    var i: usize = 1;
+    while (i < args.len) : (i += 1) {
+        if (std.mem.eql(u8, args[i], "--db") and i + 1 < args.len) {
+            i += 1;
+            path = args[i];
+        } else return error.Usage;
+    }
+    if (path) |p| if (p.len == 0) return null;
+    return path;
 }
 
-fn testOne(context: void, smith: *std.testing.Smith) !void {
-    _ = context;
-    // Try command `zig build test --fuzz -Doptimize=ReleaseFast` to see if it manages to fail this test case!
-
-    const gpa = std.testing.allocator;
-    var list: std.ArrayList(u8) = .empty;
-    defer list.deinit(gpa);
-    while (!smith.eos()) switch (smith.value(enum { add_data, dup_data })) {
-        .add_data => {
-            const slice = try list.addManyAsSlice(gpa, smith.value(u4));
-            smith.bytes(slice);
-        },
-        .dup_data => {
-            if (list.items.len == 0) continue;
-            if (list.items.len > std.math.maxInt(u32)) return error.SkipZigTest;
-            const len = smith.valueRangeAtMost(u32, 1, @min(32, list.items.len));
-            const off = smith.valueRangeAtMost(u32, 0, @intCast(list.items.len - len));
-            try list.appendSlice(gpa, list.items[off..][0..len]);
-            try std.testing.expectEqualSlices(
-                u8,
-                list.items[off..][0..len],
-                list.items[list.items.len - len ..],
-            );
-        },
-    };
+test "--db wins over QUICKEN_DB_PATH, and empty means unset" {
+    var environ: std.process.Environ.Map = .init(std.testing.allocator);
+    defer environ.deinit();
+    try std.testing.expectEqual(@as(?[]const u8, null), try dbPath(&.{"x"}, &environ));
+    try environ.put("QUICKEN_DB_PATH", "/env/A.quicken");
+    try std.testing.expectEqualStrings("/env/A.quicken", (try dbPath(&.{"x"}, &environ)).?);
+    try std.testing.expectEqualStrings("/arg/B.quicken", (try dbPath(&.{ "x", "--db", "/arg/B.quicken" }, &environ)).?);
+    try std.testing.expectError(error.Usage, dbPath(&.{ "x", "--db" }, &environ));
+    try std.testing.expectError(error.Usage, dbPath(&.{ "x", "--verbose" }, &environ));
+    try environ.put("QUICKEN_DB_PATH", "");
+    try std.testing.expectEqual(@as(?[]const u8, null), try dbPath(&.{"x"}, &environ));
 }
