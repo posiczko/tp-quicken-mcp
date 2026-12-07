@@ -1,0 +1,168 @@
+//! cash_flow: income, spending and their net per month or year. Spending is
+//! counted exactly as in spending_by_category (both use tools.counted_money),
+//! so the two tools agree; income is every other counted amount.
+
+const std = @import("std");
+const tools = @import("../tools.zig");
+
+pub const tool: tools.Tool = .{
+    .name = "cash_flow",
+    .description = "Income, spending and net per month (or per year) between two dates (inclusive), oldest first. " ++
+        "`spending` is negative and matches spending_by_category for the same dates and accounts: money out, " ++
+        "minus refunds. `income` is all other money in: paychecks, interest, deposits with no category. " ++
+        "`net` is income plus spending. Leaves out transfers, card payments and balance adjustments (Quicken's " ++
+        "built-in Transfer and Adjustment categories), scheduled transactions and transactions excluded from " ++
+        "reports. Periods with no activity have no row. Each currency gets its own row, so totals never mix " ++
+        "currencies. Defaults to checking and credit card accounts; income paid into other accounts (such as " ++
+        "savings interest) needs `account_types` or `account_names`.",
+    .input_schema =
+    \\{"type":"object","properties":{
+    \\"start_date":{"type":"string","description":"First day, YYYY-MM-DD"},
+    \\"end_date":{"type":"string","description":"Last day, YYYY-MM-DD"},
+    \\"period":{"type":"string","enum":["month","year"],"description":"Size of each row's period (default \"month\")"},
+    \\"account_types":{"type":"array","items":{"type":"string"},"description":"Account types to include (default [\"CHECKING\",\"CREDITCARD\"])"},
+    \\"account_names":{"type":"array","items":{"type":"string"},"description":"Accounts to include by exact name; overrides account_types"}
+    \\},"required":["start_date","end_date"]}
+    ,
+    .handler = run,
+};
+
+const sql = "WITH RECURSIVE " ++ tools.category_tree ++ ", " ++ tools.category_ancestors ++
+    \\, flow AS (
+    \\  SELECT strftime(?5, COALESCE(t.ZPOSTEDDATE, t.ZENTEREDDATE) + 978307200, 'unixepoch') AS period,
+    \\         a.ZCURRENCY AS currency, s.ZAMOUNT AS amount, t.Z_PK AS transaction_id,
+    \\         
+++ tools.is_spending ++
+    \\ AS is_spending
+    \\  FROM ZTRANSACTION t
+    \\  JOIN ZACCOUNT a ON t.ZACCOUNT = a.Z_PK
+    \\  JOIN ZCASHFLOWTRANSACTIONENTRY s ON s.ZPARENT = t.Z_PK
+    \\  LEFT JOIN ZTAG cat ON s.ZCATEGORYTAG = cat.Z_PK
+    \\    AND cat.Z_ENT = (SELECT Z_ENT FROM Z_PRIMARYKEY WHERE Z_NAME = 'CategoryTag')
+    \\  WHERE COALESCE(t.ZPOSTEDDATE, t.ZENTEREDDATE) >= ?1
+    \\    AND COALESCE(t.ZPOSTEDDATE, t.ZENTEREDDATE) < ?2
+    \\    AND CASE WHEN ?4 IS NOT NULL THEN a.ZNAME IN (SELECT value FROM json_each(?4))
+    \\             ELSE UPPER(a.ZTYPENAME) IN (SELECT UPPER(value) FROM json_each(?3)) END
+    \\    AND 
+++ tools.counted_money ++
+    \\
+    \\), totals AS (
+    \\  SELECT period, currency,
+    \\         ROUND(SUM(CASE WHEN is_spending THEN 0 ELSE amount END), 2) AS income,
+    \\         ROUND(SUM(CASE WHEN is_spending THEN amount ELSE 0 END), 2) AS spending,
+    \\         ROUND(SUM(amount), 2) AS net,
+    \\         COUNT(DISTINCT transaction_id) AS transaction_count
+    \\  FROM flow GROUP BY period, currency
+    \\)
+    \\SELECT json_group_array(json_object(
+    \\  'period', period,
+    \\  'currency', currency,
+    \\  'income', income,
+    \\  'spending', spending,
+    \\  'net', net,
+    \\  'transaction_count', transaction_count
+    \\) ORDER BY period, currency)
+    \\FROM totals
+;
+
+const Period = enum { month, year };
+
+fn run(conn: *tools.Connection, arena: std.mem.Allocator, args: *tools.Args) ![]const u8 {
+    const start = try args.requiredDate("start_date");
+    const end = try args.requiredDate("end_date");
+    if (end.startOfDay() < start.startOfDay()) return args.fail("'end_date' is before 'start_date'", .{});
+    const period = try args.choice(Period, "period") orelse .month;
+    const account_types = try args.jsonList("account_types") orelse "[\"CHECKING\",\"CREDITCARD\"]";
+    const account_names = try args.jsonList("account_names");
+
+    return tools.queryJson(conn, arena, sql, &.{
+        .{ .int = start.startOfDay() },
+        .{ .int = end.endOfDayExclusive() },
+        .{ .text = account_types },
+        if (account_names) |n| .{ .text = n } else .null,
+        .{ .text = switch (period) {
+            .month => "%Y-%m",
+            .year => "%Y",
+        } },
+    });
+}
+
+const winter = "\"start_date\":\"2023-12-01\",\"end_date\":\"2024-02-29\"";
+
+fn expectRow(row: std.json.Value, period: []const u8, currency: []const u8, income: f64, spending: f64) !void {
+    try tools.expectField(row, "period", period);
+    try tools.expectField(row, "currency", currency);
+    inline for (.{ "income", "spending", "net" }, .{ income, spending, income + spending }) |name, expected| {
+        try std.testing.expectApproxEqAbs(expected, switch (row.object.get(name).?) {
+            .float => |f| f,
+            .integer => |n| @as(f64, @floatFromInt(n)),
+            else => return error.TestUnexpectedType,
+        }, 0.0001);
+    }
+}
+
+test "income, spending and net per month, one row per currency" {
+    var t = try tools.TestRun.init(.unlocked);
+    defer t.deinit();
+    const rows = try t.rows("cash_flow", "{" ++ winter ++ "}");
+    try std.testing.expectEqual(@as(usize, 4), rows.len);
+    // December: 37.00 of groceries less a 15.00 refund. The card payment and
+    // the adjustment are not spending, and the refund is not income.
+    try expectRow(rows[0], "2023-12", "EUR", 0, -40.0);
+    try expectRow(rows[1], "2023-12", "USD", 0, -22.0);
+    // January: the salary in; the transfer to savings, the report-excluded
+    // visit and the scheduled reminder count on neither side.
+    try expectRow(rows[2], "2024-01", "USD", 3000.0, -157.75);
+    try tools.expectField(rows[2], "transaction_count", 4);
+    try expectRow(rows[3], "2024-02", "USD", 0, -60.0);
+}
+
+test "spending matches spending_by_category for the same dates" {
+    var t = try tools.TestRun.init(.unlocked);
+    defer t.deinit();
+    var by_category: f64 = 0;
+    for (try t.rows("spending_by_category", "{" ++ winter ++ ",\"level\":2}")) |row| {
+        if (std.mem.eql(u8, row.object.get("currency").?.string, "USD")) by_category += row.object.get("total_amount").?.float;
+    }
+    var by_month: f64 = 0;
+    for (try t.rows("cash_flow", "{" ++ winter ++ "}")) |row| {
+        if (std.mem.eql(u8, row.object.get("currency").?.string, "USD")) by_month += row.object.get("spending").?.float;
+    }
+    try std.testing.expectApproxEqAbs(@as(f64, -239.75), by_month, 0.0001);
+    try std.testing.expectApproxEqAbs(by_category, by_month, 0.0001);
+}
+
+test "period year groups by calendar year" {
+    var t = try tools.TestRun.init(.unlocked);
+    defer t.deinit();
+    const rows = try t.rows("cash_flow", "{" ++ winter ++ ",\"period\":\"year\"}");
+    try std.testing.expectEqual(@as(usize, 3), rows.len);
+    try expectRow(rows[0], "2023", "EUR", 0, -40.0);
+    try expectRow(rows[1], "2023", "USD", 0, -22.0);
+    try expectRow(rows[2], "2024", "USD", 3000.0, -217.75);
+}
+
+test "filters accounts by name or type" {
+    var t = try tools.TestRun.init(.unlocked);
+    defer t.deinit();
+    const checking = try t.rows("cash_flow", "{" ++ winter ++ ",\"account_names\":[\"Everyday Checking\"],\"account_types\":[\"SAVINGS\"]}");
+    try std.testing.expectEqual(@as(usize, 3), checking.len);
+    try expectRow(checking[0], "2023-12", "USD", 0, -37.0);
+    try expectRow(checking[1], "2024-01", "USD", 3000.0, -100.0);
+    const savings = try t.rows("cash_flow", "{" ++ winter ++ ",\"account_types\":[\"SAVINGS\"]}");
+    try std.testing.expectEqual(@as(usize, 0), savings.len);
+}
+
+test "period and the date range are validated" {
+    var t = try tools.TestRun.init(.unlocked);
+    defer t.deinit();
+    const r1, const m1 = try t.invoke("cash_flow", "{" ++ winter ++ ",\"period\":\"week\"}");
+    try std.testing.expectEqual(tools.Result.failed, r1);
+    try std.testing.expectEqualStrings("Error: 'period' must be one of: month, year; got 'week'", m1);
+    const r2, const m2 = try t.invoke("cash_flow", "{\"start_date\":\"2024-02-01\",\"end_date\":\"2024-01-01\"}");
+    try std.testing.expectEqual(tools.Result.failed, r2);
+    try std.testing.expectEqualStrings("Error: 'end_date' is before 'start_date'", m2);
+    const r3, const m3 = try t.invoke("cash_flow", "{\"end_date\":\"2024-01-01\"}");
+    try std.testing.expectEqual(tools.Result.failed, r3);
+    try std.testing.expectEqualStrings("Error: 'start_date' is required (YYYY-MM-DD)", m3);
+}

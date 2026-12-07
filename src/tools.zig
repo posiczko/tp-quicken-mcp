@@ -30,6 +30,7 @@ pub const all = [_]Tool{
     @import("tools/list_categories.zig").tool,
     @import("tools/query_transactions.zig").tool,
     @import("tools/spending_by_category.zig").tool,
+    @import("tools/cash_flow.zig").tool,
 };
 
 /// Runs the named tool. Its JSON result, or an error message, goes to `out`;
@@ -88,6 +89,41 @@ pub const category_tree =
     \\  WHERE tree.depth < 32
     \\)
 ;
+
+/// A CTE for use after `category_tree`: pairs every category with itself
+/// and each of its ancestors.
+pub const category_ancestors =
+    \\anc(pk, anc_pk) AS (
+    \\  SELECT pk, pk FROM tree
+    \\  UNION ALL
+    \\  SELECT anc.pk, z.ZPARENTCATEGORY FROM anc JOIN ZTAG z ON z.Z_PK = anc.anc_pk
+    \\  WHERE z.ZPARENTCATEGORY IS NOT NULL
+    \\)
+;
+
+/// The WHERE conditions that decide whether a split is real money in or out,
+/// shared by every tool that sums so that their totals agree. Expects the
+/// aliases `t` (ZTRANSACTION), `s` (the split) and `cat` (the split's
+/// category, left-joined), and the `category_ancestors` CTE.
+pub const counted_money =
+    \\t.ZTARGETACCOUNT IS NULL
+    \\    AND t.ZSENDACCOUNT IS NULL
+    \\    AND NULLIF(TRIM(s.ZTRANSFER), '') IS NULL
+    \\    AND COALESCE(t.ZEXCLUDEFROMREPORTS, 0) = 0
+    \\    AND t.Z_ENT IS NOT (SELECT Z_ENT FROM Z_PRIMARYKEY WHERE Z_NAME = 'SmartCashFlowTransaction')
+    \\    -- Quicken's built-in Transfer group (card payments) and Adjustment move money
+    \\    -- between accounts or fix balances; nothing beneath them is spending or income.
+    \\    AND NOT EXISTS (
+    \\      SELECT 1 FROM anc JOIN ZTAG z ON z.Z_PK = anc.anc_pk
+    \\      WHERE anc.pk = cat.Z_PK AND z.ZTYPE = 0 AND z.ZINTERNALNAME IN ('Transfer', 'Adjustment'))
+    \\    AND NOT (COALESCE(cat.ZTYPE, -1) = 0 AND cat.ZINTERNALNAME IN ('Transfer', 'Adjustment'))
+;
+
+/// Whether a counted split is spending: money out, plus money back on an
+/// expense category (ZTYPE 1) or a business expense category (3), which is
+/// a refund and which Quicken's reports net. Every other counted split is
+/// income.
+pub const is_spending = "(s.ZAMOUNT < 0 OR COALESCE(cat.ZTYPE, -1) IN (1, 3))";
 
 /// Runs `sql` and returns its single JSON text result. Every tool query
 /// ends in json_group_array, which yields "[]" rather than no row.
@@ -395,4 +431,5 @@ test {
     _ = @import("tools/list_categories.zig");
     _ = @import("tools/query_transactions.zig");
     _ = @import("tools/spending_by_category.zig");
+    _ = @import("tools/cash_flow.zig");
 }

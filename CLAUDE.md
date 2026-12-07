@@ -5,8 +5,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this is
 
 `tp-quicken-mcp` is a read-only MCP server for Quicken for Mac. It is a single Zig binary
-(`tp_quicken_mcp`) that speaks JSON-RPC 2.0 over stdio, with four tools: `list_accounts`,
-`list_categories`, `query_transactions` and `spending_by_category`. It has no package
+(`tp_quicken_mcp`) that speaks JSON-RPC 2.0 over stdio, with five tools: `list_accounts`,
+`list_categories`, `query_transactions`, `spending_by_category` and `cash_flow`. It has no package
 dependencies. SQLite is linked statically from Homebrew through hand-written `extern`
 declarations in `src/sqlite.zig`, with no headers and no translate-c. `README.md` is the
 user-facing reference, and `docs/adr/` records the design decisions (ADR 0001's amendments
@@ -69,5 +69,8 @@ Invariants:
   `totals` over every match, because a client that sums a truncated list gets a wrong
   answer. Keep any new list tool with a row limit to the same shape.
 - Sums never mix currencies: group by `ZACCOUNT.ZCURRENCY`.
+- What counts as real money in or out is defined once, in `tools.counted_money` and
+  `tools.is_spending`. Every tool that sums uses them, and a test holds `cash_flow`'s
+  spending equal to `spending_by_category`'s. Change the rule there, not in one tool.
 - The version lives in two places that must match: `build.zig.zon` and
   `mcp.server_version`.

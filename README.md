@@ -95,11 +95,12 @@ claude mcp add --scope user quicken \
    only while Quicken has the file open.
 2. Start a new client session. A Claude Code session that was already open
    does not see a newly registered server. In Claude Code, `/mcp` shows the
-   server's status and its four tools, and `claude mcp list` shows
+   server's status and its five tools, and `claude mcp list` shows
    `quicken: ✔ Connected`.
 3. Ask in plain language. For example:
    - "List my accounts with their bank balances."
    - "What did I spend by category last month?"
+   - "What were my income and spending each month this year?"
    - "Show my restaurant transactions over $50 this year."
    - "Find every transaction mentioning Costco since June."
    - "Which business expense categories do I have?"
@@ -128,6 +129,10 @@ one was chosen.
   own categories, or left in Uncategorized, looks like a purchase and is
   counted. Recategorize it in Quicken as Credit Card Payment to drop it from
   spending.
+- **Income** is every other counted amount coming in: paychecks, interest,
+  deposits with no category. `cash_flow` applies the same exclusions as
+  spending, so a transfer in is not income, and its `spending` figure equals
+  `spending_by_category` for the same dates and accounts.
 - **Categories are a tree.** A category's total includes everything beneath
   it, however deep, and a category filter matches the whole branch.
 - **Totals do not depend on the row limit.** `query_transactions` reports the
@@ -288,6 +293,32 @@ These are left out:
 
 Spending with no category is kept as `(Uncategorized)`. Quicken's own
 Uncategorized category is kept too, because it holds real purchases.
+
+### `cash_flow`
+
+| Argument | Type | Meaning |
+|---|---|---|
+| `start_date`, `end_date` | `YYYY-MM-DD`, required | Date range, inclusive |
+| `period` | `month` or `year` | Size of each row's period (default `month`) |
+| `account_types` | list of strings | Default `["CHECKING","CREDITCARD"]` |
+| `account_names` | list of strings | Accounts by exact name; overrides `account_types` |
+
+Each row has `period` (`2026-11`, or `2026` by year), `currency`, `income`,
+`spending`, `net` and `transaction_count`, oldest period first.
+
+- **Spending** is negative and is counted exactly as in
+  `spending_by_category`: money out minus refunds, with the same things left
+  out. For the same dates and accounts the two tools give the same total.
+- **Income** is every other counted amount: money in on an income category,
+  a business income category or no category.
+- **Net** is `income` plus `spending`.
+- **Partial periods.** A range that starts or ends inside a month gives a row
+  for the part of that month it covers.
+- **Quiet periods.** A period with no counted transactions has no row.
+- **Accounts.** The default leaves out savings and investment accounts, so
+  interest paid there is not in `income` unless you name those accounts. A
+  transfer into checking is never income, whichever accounts you name.
+- **Currencies.** Each currency gets its own row.
 
 ### Error messages
 

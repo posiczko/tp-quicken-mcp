@@ -1,7 +1,7 @@
 # 1. Native, read-only Quicken for Mac MCP server in Zig (v1)
 
 - **Date:** 2026-12-07
-- **Status:** Accepted (amended 2026-12-07: reuse, JSON results, install targets; currencies, scheduled transactions, built-in categories; category tree, totals, refunds)
+- **Status:** Accepted (amended 2026-12-07: reuse, JSON results, install targets; currencies, scheduled transactions, built-in categories; category tree, totals, refunds; cash flow tool)
 
 ## Context
 
@@ -268,3 +268,36 @@ the version moves to 0.2.0. Clients that named `group_by` now get an
 unknown-argument error that lists `level`. The tree query runs on every
 category-aware call; on the real file (375 categories, 26,000 transactions)
 the slowest call measured took under 100 ms.
+
+## Amendment (2026-12-07): a cash flow tool
+
+The four v1 tools could not answer any question about income, and a month-by-month
+view of spending took one `spending_by_category` call per month.
+
+- **`cash_flow` is a fifth tool.** It returns one row per period (`month` by
+  default, or `year`) and currency, with `income`, `spending`, `net` and
+  `transaction_count`.
+- **One definition of what counts.** The conditions that leave out transfers,
+  the built-in Transfer and Adjustment categories, scheduled transactions and
+  report-excluded transactions moved from `spending_by_category` into
+  `tools.counted_money`, and the spending test into `tools.is_spending`. Both
+  tools use them, and a test holds their spending totals equal. Two tools that
+  disagreed about a month's spending would be worse than having one tool.
+- **Income is the remainder.** Every counted split is either spending (money
+  out, or a refund on an expense category) or income. So `net` is the plain sum
+  of counted splits, and nothing is dropped between the two columns.
+- **Spending stays negative,** as in `spending_by_category`, so `net` is
+  `income + spending`.
+- **Same default accounts as spending** (checking and credit card), so the
+  figures line up. The cost: income paid into other accounts, such as savings
+  interest, is missed until the caller names those accounts. The tool
+  description says so.
+- **Periods with no activity have no row.** Filling gaps would need a calendar
+  per currency for little gain; a client can see the gap.
+- Rejected: an `income_by_category` tool. Income categories are few, and
+  `query_transactions` with a `category` filter and its `totals` already
+  answers "how much from this source".
+
+Consequences: the version moves to 0.3.0. A negative amount on an income
+category (a paycheck deduction entered as its own split, say) counts as
+spending in both tools, as before.

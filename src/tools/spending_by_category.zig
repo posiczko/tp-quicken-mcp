@@ -31,16 +31,10 @@ pub const tool: tools.Tool = .{
     .handler = run,
 };
 
-// `anc` pairs every category with itself and each of its ancestors. A split
-// is grouped under its ancestor at depth `level`, or under its own category
-// when that is shallower.
-const sql = "WITH RECURSIVE " ++ tools.category_tree ++
-    \\, anc(pk, anc_pk) AS (
-    \\  SELECT pk, pk FROM tree
-    \\  UNION ALL
-    \\  SELECT anc.pk, z.ZPARENTCATEGORY FROM anc JOIN ZTAG z ON z.Z_PK = anc.anc_pk
-    \\  WHERE z.ZPARENTCATEGORY IS NOT NULL
-    \\), spend AS (
+// A split is grouped under its ancestor at depth `level`, or under its own
+// category when that is shallower.
+const sql = "WITH RECURSIVE " ++ tools.category_tree ++ ", " ++ tools.category_ancestors ++
+    \\, spend AS (
     \\  SELECT COALESCE(node_cat.ZNAME, cat.ZNAME, '(Uncategorized)') AS category,
     \\         COALESCE(node.path, cat.ZNAME, '(Uncategorized)') AS category_path,
     \\         a.ZCURRENCY AS currency, s.ZAMOUNT AS amount, t.Z_PK AS transaction_id
@@ -58,21 +52,10 @@ const sql = "WITH RECURSIVE " ++ tools.category_tree ++
     \\    AND COALESCE(t.ZPOSTEDDATE, t.ZENTEREDDATE) < ?2
     \\    AND CASE WHEN ?5 IS NOT NULL THEN a.ZNAME IN (SELECT value FROM json_each(?5))
     \\             ELSE UPPER(a.ZTYPENAME) IN (SELECT UPPER(value) FROM json_each(?3)) END
-    \\    -- Money out, plus money back on an expense category (ZTYPE 1) or a
-    \\    -- business expense category (3): a refund, which Quicken's reports net.
-    \\    AND (s.ZAMOUNT < 0 OR cat.ZTYPE IN (1, 3))
     \\    AND (?6 IS NULL OR instr(lower(COALESCE(leaf.path, cat.ZNAME)), lower(?6)) > 0)
-    \\    AND t.ZTARGETACCOUNT IS NULL
-    \\    AND t.ZSENDACCOUNT IS NULL
-    \\    AND NULLIF(TRIM(s.ZTRANSFER), '') IS NULL
-    \\    AND COALESCE(t.ZEXCLUDEFROMREPORTS, 0) = 0
-    \\    AND t.Z_ENT IS NOT (SELECT Z_ENT FROM Z_PRIMARYKEY WHERE Z_NAME = 'SmartCashFlowTransaction')
-    \\    -- Quicken's built-in Transfer group (card payments) and Adjustment move money
-    \\    -- between accounts or fix balances; nothing beneath them is spending.
-    \\    AND NOT EXISTS (
-    \\      SELECT 1 FROM anc JOIN ZTAG z ON z.Z_PK = anc.anc_pk
-    \\      WHERE anc.pk = cat.Z_PK AND z.ZTYPE = 0 AND z.ZINTERNALNAME IN ('Transfer', 'Adjustment'))
-    \\    AND NOT (COALESCE(cat.ZTYPE, -1) = 0 AND cat.ZINTERNALNAME IN ('Transfer', 'Adjustment'))
+    \\    AND 
+++ tools.is_spending ++ "\n    AND " ++ tools.counted_money ++
+    \\
     \\), totals AS (
     \\  SELECT category, category_path, currency, ROUND(SUM(amount), 2) AS total_amount,
     \\         ROUND(SUM(MAX(amount, 0)), 2) AS refunds,
