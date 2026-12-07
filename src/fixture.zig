@@ -10,7 +10,7 @@ const sqlite = @import("sqlite.zig");
 /// Core Data timestamps used below (seconds since 2001-01-01 UTC):
 ///   726969600 = 2024-01-15   727401600 = 2024-01-20   727574400 = 2024-01-22
 ///   728352000 = 2024-01-31   728434800 = 2024-01-31 23:00
-///   728438400 = 2024-02-01   724291200 = 2023-12-15
+///   728438400 = 2024-02-01   724291200 = 2023-12-15   723859200 = 2023-12-10
 pub const unlocked_sql =
     \\CREATE TABLE Z_PRIMARYKEY (Z_ENT INTEGER PRIMARY KEY, Z_NAME VARCHAR, Z_SUPER INTEGER, Z_MAX INTEGER);
     \\INSERT INTO Z_PRIMARYKEY VALUES (16, 'CashFlowTransactionEntry', 0, 0), (76, 'CategoryTag', 75, 0), (77, 'UserTag', 75, 0),
@@ -32,11 +32,18 @@ pub const unlocked_sql =
     \\  (11, 76, 1, 10, 'groceries', 'Groceries'),
     \\  (12, 76, 1, 10, 'restaurants', 'Restaurants'),
     \\  (13, 76, 2, NULL, 'salary', 'Salary'),
-    \\  (14, 77, NULL, NULL, NULL, 'vacation');
+    \\  (14, 77, NULL, NULL, NULL, 'vacation'),
+    \\  -- Quicken's built-in groups have type 0; business categories are types 3 and 4.
+    \\  (15, 76, 0, NULL, 'Transfer', 'Transfer'),
+    \\  (16, 76, 0, 15, 'Credit Card Payment', 'Credit Card Payment'),
+    \\  (17, 76, 0, NULL, 'Adjustment', 'Adjustment'),
+    \\  (18, 76, 3, NULL, 'consulting', 'Consulting Costs'),
+    \\  (19, 76, 4, NULL, 'client fees', 'Client Fees');
     \\
     \\CREATE TABLE ZUSERPAYEE (Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, ZINTERNALNAME VARCHAR, ZNAME VARCHAR);
     \\INSERT INTO ZUSERPAYEE VALUES (20, 1, NULL, 'Whole Foods'), (21, 1, NULL, 'Café Luna'),
-    \\  (22, 1, NULL, 'ACME Corp'), (23, 1, NULL, 'Transfer to Savings'), (24, 1, NULL, 'Boulangerie Paul');
+    \\  (22, 1, NULL, 'ACME Corp'), (23, 1, NULL, 'Transfer to Savings'), (24, 1, NULL, 'Boulangerie Paul'),
+    \\  (25, 1, NULL, 'Card Services');
     \\
     \\CREATE TABLE ZTRANSACTION (Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, ZEXCLUDEFROMREPORTS INTEGER,
     \\  ZACCOUNT INTEGER, ZSENDACCOUNT INTEGER, ZTARGETACCOUNT INTEGER, ZUSERPAYEE INTEGER,
@@ -52,7 +59,10 @@ pub const unlocked_sql =
     \\  -- A scheduled reminder, not a real transaction.
     \\  (107, 82, 0, 1, NULL, NULL, 20, 728352000, 728352000, 'monthly rent reminder'),
     \\  -- In euros, before every other row.
-    \\  (108, 80, 0, 4, NULL, NULL, 24, 724291200, 724291200, NULL);
+    \\  (108, 80, 0, 4, NULL, NULL, 24, 724291200, 724291200, NULL),
+    \\  -- A card bill paid from checking and a balance adjustment: not spending.
+    \\  (109, 80, 0, 1, NULL, NULL, 25, 723859200, 723859200, NULL),
+    \\  (110, 80, 0, 1, NULL, NULL, NULL, 723859200, 723859200, NULL);
     \\
     \\CREATE TABLE ZCASHFLOWTRANSACTIONENTRY (Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, ZCATEGORYTAG INTEGER,
     \\  ZPARENT INTEGER, ZAMOUNT DECIMAL, ZNOTE VARCHAR, ZTRANSFER VARCHAR);
@@ -66,7 +76,9 @@ pub const unlocked_sql =
     \\  (1006, 16, 12, 105, -30.0, NULL, NULL),
     \\  (1007, 16, 11, 106, -60.0, NULL, NULL),
     \\  (1008, 16, 11, 107, -999.0, NULL, NULL),
-    \\  (1009, 16, 12, 108, -40.0, NULL, NULL);
+    \\  (1009, 16, 12, 108, -40.0, NULL, NULL),
+    \\  (1010, 16, 16, 109, -200.0, NULL, NULL),
+    \\  (1011, 16, 17, 110, -5.0, NULL, NULL);
 ;
 
 /// What `<bundle>/data` holds while Quicken is closed: Core Data metadata
@@ -133,7 +145,7 @@ test "fixture builds both shapes" {
     defer unlocked.deinit(std.testing.allocator);
     const db = try sqlite.Db.open(unlocked.data_path, .read_only);
     defer db.close();
-    try std.testing.expectEqual(@as(?i64, 10), try db.queryInt("SELECT count(*) FROM ZCASHFLOWTRANSACTIONENTRY", &.{}));
+    try std.testing.expectEqual(@as(?i64, 12), try db.queryInt("SELECT count(*) FROM ZCASHFLOWTRANSACTIONENTRY", &.{}));
 
     var stub = try TempBundle.create(std.testing.allocator, .locked_stub);
     defer stub.deinit(std.testing.allocator);

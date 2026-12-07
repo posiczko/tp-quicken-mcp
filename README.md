@@ -138,10 +138,12 @@ computed from transactions.
 
 | Argument | Type | Meaning |
 |---|---|---|
-| `type` | `expense` or `income` | Only categories of this type |
+| `type` | `expense`, `income`, `business_expense` or `business_income` | Only categories of this type. `expense` and `income` include their business counterparts. |
 
-Each row has `id`, `name`, `internal_name`, `type` (`expense`, `income` or
-`other`) and `parent_category`. Each parent comes first, followed by its
+Each row has `id`, `name`, `internal_name`, `type` and `parent_category`. The
+type is `expense`, `income`, `business_expense`, `business_income`, or `other`
+for Quicken's built-in groups (Transfer, Adjustment, Investments and
+Uncategorized). Each parent comes first, followed by its
 subcategories. User tags are not categories and are not listed.
 
 ### `query_transactions`
@@ -175,9 +177,16 @@ Scheduled transactions (reminders that have not happened yet) are left out.
 Each row has `category`, `currency`, `total_amount` and `transaction_count`,
 largest spending first. Each currency gets its own row, so a category with
 spending in two currencies appears twice and totals never mix currencies. Only
-money out counts. Transfers, scheduled transactions, transactions excluded from
-reports and income are left out, and uncategorized spending is kept as
-`(Uncategorized)`.
+money out counts. These are left out:
+
+- transfers between accounts;
+- Quicken's built-in Transfer categories, such as Credit Card Payment, since the
+  purchases a card bill pays for are already counted on the card;
+- balance adjustments (the built-in Adjustment category);
+- scheduled transactions, transactions excluded from reports, and income.
+
+Spending with no category is kept as `(Uncategorized)`. Quicken's own
+Uncategorized category is kept too, because it holds real purchases.
 
 ## Verify by hand
 

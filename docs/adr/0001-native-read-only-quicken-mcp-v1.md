@@ -1,7 +1,7 @@
 # 1. Native, read-only Quicken for Mac MCP server in Zig (v1)
 
 - **Date:** 2026-12-07
-- **Status:** Accepted (amended 2026-12-07: reuse, JSON results, install targets; currencies and scheduled transactions)
+- **Status:** Accepted (amended 2026-12-07: reuse, JSON results, install targets; currencies, scheduled transactions, built-in categories)
 
 ## Context
 
@@ -173,10 +173,11 @@ tp-imap-mcp (same author, same toolchain):
   git-ignored. `config/mcp.example.json` is committed.
 - **Audit log** of every tool call: see ADR 0002.
 
-## Amendment (2026-12-07): currencies and scheduled transactions
+## Amendment (2026-12-07): currencies, scheduled transactions and built-in categories
 
-Made after the whole-project review, which found that the spending totals
-ported from the reference server can be wrong for real files:
+Made after the whole-project review and the first run against a real file,
+which showed that the spending totals ported from the reference server can be
+wrong:
 
 - **Scheduled transactions are not transactions.** `ZTRANSACTION` holds
   `CashFlowTransaction`, `InvestmentTransaction` and `SmartCashFlowTransaction`
@@ -195,13 +196,27 @@ ported from the reference server can be wrong for real files:
 - **Not converted.** No exchange rates are applied: Quicken's rates are not
   read, and a converted total would hide which rate was used. A client that
   wants one figure can convert the rows itself.
-- **Still open: day boundaries.** Dates are read in UTC, as in the reference.
-  If Quicken stores date-only values at local midnight, users east of UTC see
-  every date a day early. This is checked against a real file during live
-  verification. If it is confirmed, dates switch to local time in a further
-  amendment.
+- **Card payments and adjustments are not spending.** On the real file, card
+  bills paid from checking sit in Quicken's built-in category Transfer →
+  Credit Card Payment as ordinary negative splits, not as linked transfers,
+  so the transfer columns miss them, and the purchases they pay for are
+  already counted on the card. `spending_by_category` now leaves out splits
+  whose category or parent is a built-in (`ZTYPE` 0) category with internal
+  name `Transfer` or `Adjustment`. The built-in Uncategorized category is
+  kept, because it holds real purchases. `query_transactions` still returns
+  every row.
+- **Business categories have their own types.** Quicken's `ZTAG.ZTYPE` is 1
+  expense, 2 income, 3 business expense, 4 business income and 0 for its
+  built-in groups. `list_categories` reports `business_expense` and
+  `business_income` instead of `other`, and its `expense` and `income` filters
+  include the business categories of that kind.
+- **Day boundaries stay in UTC.** The real file stores every posted and
+  entered date at 12:00 UTC, so the UTC date is the calendar date for users
+  from UTC−12 to UTC+11. No change.
 
 Consequences: `spending_by_category` rows gain a field and can repeat a
 category, so a client that keyed rows by category alone must add currency.
-The tests' fixture has a scheduled reminder and a euro credit card so both
-rules stay pinned.
+A card payment filed under a user category, or left uncategorized, still
+counts: the server cannot tell it from a purchase. The tests' fixture has a
+scheduled reminder, a euro credit card, a card payment, an adjustment and
+business categories so these rules stay pinned.

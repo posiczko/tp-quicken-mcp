@@ -111,7 +111,7 @@ test "returns one row per split, newest first" {
     defer t.deinit();
     const rows = try t.rows("query_transactions", "{}");
     var buf: [16]i64 = undefined;
-    try std.testing.expectEqualSlices(i64, &.{ 106, 101, 105, 104, 103, 102, 100, 100, 108 }, transactionIds(rows, &buf));
+    try std.testing.expectEqualSlices(i64, &.{ 106, 101, 105, 104, 103, 102, 100, 100, 108, 110, 109 }, transactionIds(rows, &buf));
     try tools.expectField(rows[0], "currency", "USD");
     try tools.expectField(rows[8], "currency", "EUR");
     try tools.expectField(rows[6], "category", "Groceries");
@@ -143,7 +143,7 @@ test "filters by account, amount, payee, category and text" {
     var buf: [16]i64 = undefined;
     try std.testing.expectEqualSlices(i64, &.{ 101, 104 }, transactionIds(try t.rows("query_transactions", "{\"account_names\":[\"Rewards Card\"]}"), &buf));
     try std.testing.expectEqualSlices(i64, &.{ 101, 104, 108 }, transactionIds(try t.rows("query_transactions", "{\"account_types\":\"creditcard\"}"), &buf));
-    try std.testing.expectEqualSlices(i64, &.{ 106, 101, 103, 100 }, transactionIds(try t.rows("query_transactions", "{\"max_amount\":-45.5}"), &buf));
+    try std.testing.expectEqualSlices(i64, &.{ 106, 101, 103, 100, 109 }, transactionIds(try t.rows("query_transactions", "{\"max_amount\":-45.5}"), &buf));
     try std.testing.expectEqualSlices(i64, &.{102}, transactionIds(try t.rows("query_transactions", "{\"min_amount\":\"0\"}"), &buf));
     try std.testing.expectEqualSlices(i64, &.{ 101, 105 }, transactionIds(try t.rows("query_transactions", "{\"payee_search\":\"LUNA\"}"), &buf));
     try std.testing.expectEqualSlices(i64, &.{ 106, 101, 105, 100, 100, 108 }, transactionIds(try t.rows("query_transactions", "{\"category\":\"food\"}"), &buf));

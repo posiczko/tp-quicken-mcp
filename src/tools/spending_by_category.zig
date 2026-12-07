@@ -9,7 +9,8 @@ const tools = @import("../tools.zig");
 pub const tool: tools.Tool = .{
     .name = "spending_by_category",
     .description = "Total spending per category between two dates (inclusive), largest first. Counts only money out " ++
-        "(negative splits), and leaves out transfers, scheduled transactions and transactions excluded from reports. " ++
+        "(negative splits), and leaves out transfers, card payments and balance adjustments (Quicken's built-in " ++
+        "Transfer and Adjustment categories), scheduled transactions and transactions excluded from reports. " ++
         "Each currency gets its own row, so totals never mix currencies. Defaults to checking and " ++
         "credit card accounts and to grouping by parent category.",
     .input_schema =
@@ -45,6 +46,10 @@ const sql =
     \\    AND NULLIF(TRIM(s.ZTRANSFER), '') IS NULL
     \\    AND COALESCE(t.ZEXCLUDEFROMREPORTS, 0) = 0
     \\    AND t.Z_ENT IS NOT (SELECT Z_ENT FROM Z_PRIMARYKEY WHERE Z_NAME = 'SmartCashFlowTransaction')
+    \\    -- Quicken's built-in Transfer group (card payments) and Adjustment move money
+    \\    -- between accounts or fix balances; they are not spending.
+    \\    AND NOT (COALESCE(cat.ZTYPE, -1) = 0 AND cat.ZINTERNALNAME IN ('Transfer', 'Adjustment'))
+    \\    AND NOT (COALESCE(parent_cat.ZTYPE, -1) = 0 AND parent_cat.ZINTERNALNAME IN ('Transfer', 'Adjustment'))
     \\), totals AS (
     \\  SELECT category, currency, ROUND(SUM(amount), 2) AS total_amount,
     \\         COUNT(DISTINCT transaction_id) AS transaction_count
@@ -125,6 +130,19 @@ test "keeps currencies apart and leaves scheduled transactions out" {
     try tools.expectField(rows[1], "total_amount", -40.0);
     try tools.expectField(rows[1], "transaction_count", 1);
     try tools.expectField(rows[2], "category", "(Uncategorized)");
+}
+
+test "leaves out card payments and balance adjustments" {
+    var t = try tools.TestRun.init(.unlocked);
+    defer t.deinit();
+    for ([_][]const u8{ "parent_category", "category" }) |group_by| {
+        var buf: [128]u8 = undefined;
+        const raw = try std.mem.print(&buf, "{{\"start_date\":\"2023-12-01\",\"end_date\":\"2023-12-31\",\"group_by\":\"{s}\"}}", .{group_by});
+        const rows = try t.rows("spending_by_category", raw);
+        // Only the euro purchase on 2023-12-15 is spending.
+        try std.testing.expectEqual(@as(usize, 1), rows.len);
+        try tools.expectField(rows[0], "currency", "EUR");
+    }
 }
 
 test "requires an ordered date range" {
