@@ -127,7 +127,7 @@ test "accepts the bundle or its data file" {
         var c = connect(path);
         defer c.deinit();
         const db = try c.get();
-        try std.testing.expectEqual(@as(?i64, 4), try db.queryInt("SELECT count(*) FROM ZACCOUNT", &.{}));
+        try std.testing.expectEqual(@as(?i64, 5), try db.queryInt("SELECT count(*) FROM ZACCOUNT", &.{}));
         try std.testing.expectEqualStrings(bundle.data_path, c.data_path.?);
     }
 }
@@ -218,7 +218,7 @@ test "follows Quicken closing and reopening the file" {
     try std.testing.expectError(error.QuickenNotRunning, c.get());
     try bundle.replace(.unlocked); // Quicken opens the file again
     const db = try c.get();
-    try std.testing.expectEqual(@as(?i64, 4), try db.queryInt("SELECT count(*) FROM ZACCOUNT", &.{}));
+    try std.testing.expectEqual(@as(?i64, 5), try db.queryInt("SELECT count(*) FROM ZACCOUNT", &.{}));
 
     try bundle.tmp.dir.deleteFile(std.testing.io, fixture.bundle_name ++ "/data");
     try std.testing.expectError(error.DatabaseNotFound, c.get());

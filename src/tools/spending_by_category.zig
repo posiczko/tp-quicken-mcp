@@ -31,13 +31,17 @@ pub const tool: tools.Tool = .{
     .handler = run,
 };
 
-// A split is grouped under its ancestor at depth `level`, or under its own
-// category when that is shallower.
-const sql = "WITH RECURSIVE " ++ tools.category_tree ++ ", " ++ tools.category_ancestors ++
+/// The CTEs, for use after `WITH RECURSIVE`, that end in `spend`: one row per
+/// counted spending split, grouped under its ancestor at depth `level` (?4),
+/// or under its own category when that is shallower. Parameters: ?1 start,
+/// ?2 end (exclusive), ?3 account types, ?4 level, ?5 account names,
+/// ?6 category filter. spending_over_time sums the same rows by period.
+pub const spend_cte = tools.category_tree ++ ", " ++ tools.category_ancestors ++
     \\, spend AS (
     \\  SELECT COALESCE(node_cat.ZNAME, cat.ZNAME, '(Uncategorized)') AS category,
     \\         COALESCE(node.path, cat.ZNAME, '(Uncategorized)') AS category_path,
-    \\         a.ZCURRENCY AS currency, s.ZAMOUNT AS amount, t.Z_PK AS transaction_id
+    \\         a.ZCURRENCY AS currency, s.ZAMOUNT AS amount, t.Z_PK AS transaction_id,
+    \\         COALESCE(t.ZPOSTEDDATE, t.ZENTEREDDATE) AS ts
     \\  FROM ZTRANSACTION t
     \\  JOIN ZACCOUNT a ON t.ZACCOUNT = a.Z_PK
     \\  JOIN ZCASHFLOWTRANSACTIONENTRY s ON s.ZPARENT = t.Z_PK
@@ -54,9 +58,10 @@ const sql = "WITH RECURSIVE " ++ tools.category_tree ++ ", " ++ tools.category_a
     \\             ELSE UPPER(a.ZTYPENAME) IN (SELECT UPPER(value) FROM json_each(?3)) END
     \\    AND (?6 IS NULL OR instr(lower(COALESCE(leaf.path, cat.ZNAME)), lower(?6)) > 0)
     \\    AND 
-++ tools.is_spending ++ "\n    AND " ++ tools.counted_money ++
-    \\
-    \\), totals AS (
+++ tools.is_spending ++ "\n    AND " ++ tools.counted_money ++ "\n)";
+
+const sql = "WITH RECURSIVE " ++ spend_cte ++
+    \\, totals AS (
     \\  SELECT category, category_path, currency, ROUND(SUM(amount), 2) AS total_amount,
     \\         ROUND(SUM(MAX(amount, 0)), 2) AS refunds,
     \\         COUNT(DISTINCT transaction_id) AS transaction_count

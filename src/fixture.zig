@@ -24,7 +24,8 @@ pub const unlocked_sql =
     \\  (1, 1, 1, 0, 728352000, 1234.56, 'Everyday Checking', 'CHECKING', 'USD'),
     \\  (2, 1, 1, 0, NULL, NULL, 'Rewards Card', 'CREDITCARD', 'USD'),
     \\  (3, 1, 0, 1, NULL, NULL, 'Old Savings', 'SAVINGS', 'USD'),
-    \\  (4, 1, 1, 0, NULL, NULL, 'Travel Card', 'CREDITCARD', 'EUR');
+    \\  (4, 1, 1, 0, NULL, NULL, 'Travel Card', 'CREDITCARD', 'EUR'),
+    \\  (5, 1, 1, 0, NULL, NULL, 'Brokerage', 'BROKERAGEOTHER', 'USD');
     \\
     \\CREATE TABLE ZTAG (Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, ZTYPE INTEGER, ZPARENTCATEGORY INTEGER,
     \\  ZINTERNALNAME VARCHAR, ZNAME VARCHAR);
@@ -98,6 +99,23 @@ pub const unlocked_sql =
     \\  (1015, 16, NULL, 113, 250.0, NULL, NULL),
     \\  (1016, 16, 21, 114, 75.0, NULL, NULL),
     \\  (1017, 16, NULL, 115, 20.0, NULL, NULL);
+    \\
+    \\-- Investments: a position is one security in one account, held as lots.
+    \\CREATE TABLE ZSECURITY (Z_PK INTEGER PRIMARY KEY, ZNAME VARCHAR, ZTICKER VARCHAR);
+    \\INSERT INTO ZSECURITY VALUES (30, 'Acme Index Fund', 'ACMEX'), (31, 'Private Bond', NULL),
+    \\  (32, 'Sold Out Corp', 'SOLD');
+    \\CREATE TABLE ZPOSITION (Z_PK INTEGER PRIMARY KEY, ZACCOUNT INTEGER, ZSECURITY INTEGER);
+    \\INSERT INTO ZPOSITION VALUES (40, 5, 30), (41, 5, 31), (42, 5, 32);
+    \\CREATE TABLE ZLOT (Z_PK INTEGER PRIMARY KEY, ZPOSITION INTEGER, ZLATESTUNITS DECIMAL, ZLATESTCOSTBASIS DECIMAL);
+    \\INSERT INTO ZLOT VALUES
+    \\  (50, 40, 10.0, 1000.0), (51, 40, 5.0, 600.0),
+    \\  -- A lot that was sold: no units left.
+    \\  (52, 40, 0.0, 0.0),
+    \\  (53, 41, 2.0, 0.0),
+    \\  (54, 42, 0.0, 0.0);
+    \\CREATE TABLE ZSECURITYQUOTE (Z_PK INTEGER PRIMARY KEY, ZSECURITY INTEGER, ZQUOTEDATE TIMESTAMP, ZCLOSINGPRICE DECIMAL);
+    \\INSERT INTO ZSECURITYQUOTE VALUES (60, 30, 726969600, 100.0), (61, 30, 728438400, 120.0),
+    \\  (62, 32, 728438400, 9.0);
     \\
     \\-- Check numbers and reconcile status (2 reconciled, 1 cleared, 0 or NULL
     \\-- neither). Quicken stores "no check number" as NULL or as ''.

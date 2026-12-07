@@ -31,6 +31,9 @@ pub const all = [_]Tool{
     @import("tools/query_transactions.zig").tool,
     @import("tools/spending_by_category.zig").tool,
     @import("tools/cash_flow.zig").tool,
+    @import("tools/spending_over_time.zig").tool,
+    @import("tools/search_payees.zig").tool,
+    @import("tools/list_portfolio.zig").tool,
 };
 
 /// Runs the named tool. Its JSON result, or an error message, goes to `out`;
@@ -457,4 +460,7 @@ test {
     _ = @import("tools/query_transactions.zig");
     _ = @import("tools/spending_by_category.zig");
     _ = @import("tools/cash_flow.zig");
+    _ = @import("tools/spending_over_time.zig");
+    _ = @import("tools/search_payees.zig");
+    _ = @import("tools/list_portfolio.zig");
 }

@@ -41,19 +41,20 @@ test "lists accounts with institution balances" {
     var t = try tools.TestRun.init(.unlocked);
     defer t.deinit();
     const rows = try t.rows("list_accounts", "{}");
-    try std.testing.expectEqual(@as(usize, 4), rows.len);
-    try tools.expectField(rows[0], "name", "Everyday Checking");
-    try tools.expectField(rows[0], "active", true);
-    try tools.expectField(rows[0], "closed", false);
-    try tools.expectField(rows[0], "institution_balance", 1234.56);
-    try tools.expectField(rows[0], "balance_as_of", "2024-01-31");
-    try tools.expectField(rows[0], "currency", "USD");
-    try tools.expectField(rows[1], "name", "Old Savings");
-    try tools.expectField(rows[1], "closed", true);
-    try tools.expectField(rows[2], "institution_balance", null);
-    try tools.expectField(rows[2], "balance_as_of", null);
-    try tools.expectField(rows[3], "name", "Travel Card");
-    try tools.expectField(rows[3], "currency", "EUR");
+    try std.testing.expectEqual(@as(usize, 5), rows.len);
+    try tools.expectField(rows[0], "name", "Brokerage");
+    try tools.expectField(rows[1], "name", "Everyday Checking");
+    try tools.expectField(rows[1], "active", true);
+    try tools.expectField(rows[1], "closed", false);
+    try tools.expectField(rows[1], "institution_balance", 1234.56);
+    try tools.expectField(rows[1], "balance_as_of", "2024-01-31");
+    try tools.expectField(rows[1], "currency", "USD");
+    try tools.expectField(rows[2], "name", "Old Savings");
+    try tools.expectField(rows[2], "closed", true);
+    try tools.expectField(rows[3], "institution_balance", null);
+    try tools.expectField(rows[3], "balance_as_of", null);
+    try tools.expectField(rows[4], "name", "Travel Card");
+    try tools.expectField(rows[4], "currency", "EUR");
 }
 
 test "filters by account type, ignoring case" {

@@ -95,12 +95,15 @@ claude mcp add --scope user quicken \
    only while Quicken has the file open.
 2. Start a new client session. A Claude Code session that was already open
    does not see a newly registered server. In Claude Code, `/mcp` shows the
-   server's status and its five tools, and `claude mcp list` shows
+   server's status and its eight tools, and `claude mcp list` shows
    `quicken: ✔ Connected`.
 3. Ask in plain language. For example:
    - "List my accounts with their bank balances."
    - "What did I spend by category last month?"
    - "What were my income and spending each month this year?"
+   - "How has my grocery spending changed month by month since January?"
+   - "How do I have Trader Joe's spelled in my payees?"
+   - "What do I hold in my brokerage account, and what is it worth?"
    - "Show my restaurant transactions over $50 this year."
    - "Find every transaction mentioning Costco since June."
    - "Which business expense categories do I have?"
@@ -181,7 +184,7 @@ writing it never fails a tool call. See [ADR 0002](docs/adr/0002-audit-log-of-to
 ## Tool reference
 
 Each tool returns JSON as its text result: an array of objects, or for
-`query_transactions` an object that holds one. A failure is a result with
+`query_transactions` and `search_payees` an object that holds one. A failure is a result with
 `isError: true` and a message that starts with `Error:`; see
 [Error messages](#error-messages).
 
@@ -304,6 +307,27 @@ These are left out:
 Spending with no category is kept as `(Uncategorized)`. Quicken's own
 Uncategorized category is kept too, because it holds real purchases.
 
+### `spending_over_time`
+
+| Argument | Type | Meaning |
+|---|---|---|
+| `start_date`, `end_date` | `YYYY-MM-DD`, required | Date range, inclusive |
+| `period` | `month` or `year` | Size of each row's period (default `month`) |
+| `account_types` | list of strings | Default `["CHECKING","CREDITCARD"]` |
+| `account_names` | list of strings | Accounts by exact name; overrides `account_types` |
+| `level` | integer 1–32 | Break each period down by category at this depth of the tree. Omit for one row per period. |
+| `category` | string | Only categories whose path contains this: that category and everything beneath it |
+
+Each row has `period`, `currency`, `total_amount`, `refunds` and
+`transaction_count`, oldest period first. With `level`, each row also has
+`category` and `category_path`, and a period's rows are ordered largest
+spending first.
+
+Spending is counted exactly as in `spending_by_category`, so for the same
+dates, accounts and `category` the rows add up to the same total. A period
+with no spending has no row. Use `cash_flow` when you want income next to
+spending.
+
 ### `cash_flow`
 
 | Argument | Type | Meaning |
@@ -337,6 +361,45 @@ period first.
   interest paid there is not in `income` unless you name those accounts. A
   transfer into checking is never income, whichever accounts you name.
 - **Currencies.** Each currency gets its own row.
+
+### `search_payees`
+
+| Argument | Type | Meaning |
+|---|---|---|
+| `query` | string, required | Text the payee name must contain, ignoring case |
+| `limit` | integer 1–500 | Maximum rows returned (default 50) |
+
+The result is an object with `payees`, `total_rows` and `truncated`, like
+`query_transactions`. Each payee has `payee`, `transaction_count` and
+`last_transaction_date`, most used first. Scheduled transactions are not
+counted, so a payee used only by a reminder has a count of 0.
+
+Quicken keeps one payee per spelling a bank has sent, so one merchant often
+appears under several names. Search first, then pass the common part of the
+name to `query_transactions` as `payee_search`.
+
+### `list_portfolio`
+
+| Argument | Type | Meaning |
+|---|---|---|
+| `account_names` | list of strings | Only these accounts, by exact name |
+
+One row per security per account: `account`, `security`, `ticker`, `currency`
+(the account's), `shares`, `cost_basis`, `price`, `price_date`,
+`market_value`, `gain_loss` and `gain_loss_pct`.
+
+- **Prices are stored quotes, not live ones.** `price` is the latest closing
+  price Quicken has saved, and `price_date` says how old it is. Both are null,
+  with `market_value`, when Quicken has no quote for the security.
+- **Gains need a cost basis.** `gain_loss` and `gain_loss_pct` are null unless
+  the cost basis is positive, because a zero usually means it was never
+  recorded.
+- **Not an account balance.** Holdings are built from tax lots, so cash in the
+  account and positions without lots are missing. For a balance, use
+  `list_accounts`.
+- **Shares times price** is wrong for options and bonds, which need a contract
+  multiplier or face value.
+- A negative share count is a short position and is kept.
 
 ### Error messages
 

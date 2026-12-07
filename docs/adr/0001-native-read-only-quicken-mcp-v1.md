@@ -1,7 +1,7 @@
 # 1. Native, read-only Quicken for Mac MCP server in Zig (v1)
 
 - **Date:** 2026-12-07
-- **Status:** Accepted (amended 2026-12-07: reuse, JSON results, install targets; currencies, scheduled transactions, built-in categories; category tree, totals, refunds; cash flow tool; more row fields)
+- **Status:** Accepted (amended 2026-12-07: reuse, JSON results, install targets; currencies, scheduled transactions, built-in categories; category tree, totals, refunds; cash flow tool; more row fields; three more reference tools)
 
 ## Context
 
@@ -331,3 +331,37 @@ breaks.
   `uncleared`.
 - Not added: filters on these fields, and the name of a transfer's other
   account. Neither was asked for.
+
+## Amendment (2026-12-07): spending_over_time, search_payees and list_portfolio
+
+Three more of the reference server's tools are ported, each changed where the
+earlier amendments require it. The version moves to 0.4.0. `raw_query` remains
+out (see Design decision 8).
+
+- **`spending_over_time` sums `spending_by_category`'s own rows.** That tool's
+  CTEs are exported as `spend_cte` and reused whole, so the two cannot count
+  differently; a test holds their totals equal. The reference counts only
+  negative splits and groups by parent category.
+  - `level` replaces the reference's `group_by_category` flag: omitted gives
+    one row per period, and a number breaks each period down at that depth of
+    the tree.
+  - `period` is `month` or `year`, and `category` narrows to a branch, as in
+    the sibling tools.
+  - It overlaps `cash_flow`, which also gives spending per period. It is kept
+    because only it can break a period down by category.
+- **`search_payees` returns an object** with `total_rows` and `truncated`,
+  following the rule for any tool with a row limit. It adds
+  `last_transaction_date`, skips scheduled transactions, and breaks ties by
+  name so the order is stable. The audit log counts its `payees` array.
+- **`list_portfolio` uses the query from the reference's own
+  `references/investments.md`,** not the one in its tool: holdings are grouped
+  by account and security keys, and the latest quote is chosen per security
+  key instead of per ticker.
+  - `currency` is the account's (`ZACCOUNT.ZCURRENCY`). `ZSECURITY.ZCURRENCY`
+    is missing from older Quicken files, and on the real file the two agree
+    for every position.
+  - `gain_loss` is null without a positive cost basis, like the reference's
+    percentage; the reference still reported an amount.
+  - The percentage multiplies by `100.0` before dividing. Quicken's DECIMAL
+    columns can hold integers, and integer division returned 0.
+  - No live quotes are fetched. The server makes no network requests.

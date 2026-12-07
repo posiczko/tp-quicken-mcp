@@ -5,8 +5,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this is
 
 `tp-quicken-mcp` is a read-only MCP server for Quicken for Mac. It is a single Zig binary
-(`tp_quicken_mcp`) that speaks JSON-RPC 2.0 over stdio, with five tools: `list_accounts`,
-`list_categories`, `query_transactions`, `spending_by_category` and `cash_flow`. It has no package
+(`tp_quicken_mcp`) that speaks JSON-RPC 2.0 over stdio, with eight tools: `list_accounts`,
+`list_categories`, `query_transactions`, `search_payees`, `spending_by_category`,
+`spending_over_time`, `cash_flow` and `list_portfolio`. It has no package
 dependencies. SQLite is linked statically from Homebrew through hand-written `extern`
 declarations in `src/sqlite.zig`, with no headers and no translate-c. `README.md` is the
 user-facing reference, and `docs/adr/` records the design decisions (ADR 0001's amendments
@@ -67,10 +68,11 @@ Invariants:
   `path`); never look only one level up through `ZPARENTCATEGORY`.
 - `query_transactions` returns an object with `total_rows`, `truncated` and per-currency
   `totals` over every match, because a client that sums a truncated list gets a wrong
-  answer. Keep any new list tool with a row limit to the same shape.
+  answer. Keep any new list tool with a row limit to the same shape (`search_payees` has
+  `total_rows`, `truncated` and `payees`), and teach `audit.loggedResult` its array's name.
 - Sums never mix currencies: group by `ZACCOUNT.ZCURRENCY`.
 - What counts as real money in or out is defined once, in `tools.counted_money` and
-  `tools.is_spending`. Every tool that sums uses them, and a test holds `cash_flow`'s
-  spending equal to `spending_by_category`'s. Change the rule there, not in one tool.
+  `tools.is_spending`. Every tool that sums uses them (`spending_over_time` reuses
+  `spending_by_category.spend_cte` whole), and tests hold the three tools' spending equal. Change the rule there, not in one tool.
 - The version lives in two places that must match: `build.zig.zon` and
   `mcp.server_version`.

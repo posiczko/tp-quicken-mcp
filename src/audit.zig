@@ -128,15 +128,15 @@ fn cut(arena: Allocator, s: []const u8) Allocator.Error![]const u8 {
 }
 
 /// The result as logged: its size and its number of rows (as tp-imap-mcp
-/// logs reads). The rows are a JSON array, or the `transactions` array of
-/// query_transactions' result object.
+/// logs reads). The rows are a JSON array, or the `transactions` or `payees`
+/// array of a result object.
 fn loggedResult(arena: Allocator, result: []const u8) Allocator.Error!Value {
     var o: ObjectMap = .empty;
     try o.put(arena, "bytes", .{ .integer = @intCast(result.len) });
     const parsed: ?Value = std.json.parseFromSliceLeaky(Value, arena, result, .{}) catch null;
     const rows: ?Value = if (parsed) |p| switch (p) {
         .array => p,
-        .object => |obj| obj.get("transactions"),
+        .object => |obj| obj.get("transactions") orelse obj.get("payees"),
         else => null,
     } else null;
     if (rows) |r| if (r == .array) try o.put(arena, "items", .{ .integer = @intCast(r.array.items.len) });
@@ -226,6 +226,14 @@ const testing = std.testing;
 
 fn parseArgs(arena: Allocator, text: []const u8) !Value {
     return std.json.parseFromSliceLeaky(Value, arena, text, .{});
+}
+
+test "the logged item count covers every result shape" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const a = arena_state.allocator();
+    const payees = try loggedResult(a, "{\"total_rows\":9,\"truncated\":true,\"payees\":[{},{}]}");
+    try std.testing.expectEqual(@as(i64, 2), payees.object.get("items").?.integer);
 }
 
 test "entry: a read logs only the result's size and row count, never its content" {
