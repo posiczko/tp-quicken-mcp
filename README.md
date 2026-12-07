@@ -256,7 +256,16 @@ The result is an object, so that a row limit can never hide the real total:
 There is one row per split, so a split transaction appears once per category.
 Each row has `transaction_id`, `posted_date`, `account_name`, `account_type`,
 `currency`, `payee`, `category`, `parent_category`, `category_path`, `amount`,
-`note` (the whole transaction's memo) and `split_note` (that split's memo).
+`note` (the whole transaction's memo), `split_note` (that split's memo),
+`check_number`, `reconcile_status` and `is_transfer`.
+
+- `check_number` is text, or null when the transaction has none.
+- `reconcile_status` is `reconciled`, `cleared` (matched to the bank but not
+  yet reconciled) or `uncleared`.
+- `is_transfer` is true for a move between your own accounts. Such a row is
+  listed here and included in `totals`, but it is never counted by
+  `spending_by_category` or `cash_flow`.
+
 Scheduled transactions (reminders that have not happened yet) are left out.
 
 ### `spending_by_category`

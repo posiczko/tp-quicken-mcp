@@ -98,6 +98,17 @@ pub const unlocked_sql =
     \\  (1015, 16, NULL, 113, 250.0, NULL, NULL),
     \\  (1016, 16, 21, 114, 75.0, NULL, NULL),
     \\  (1017, 16, NULL, 115, 20.0, NULL, NULL);
+    \\
+    \\-- Check numbers and reconcile status (2 reconciled, 1 cleared, 0 or NULL
+    \\-- neither). Quicken stores "no check number" as NULL or as ''.
+    \\ALTER TABLE ZTRANSACTION ADD COLUMN ZCHECKNUMBER VARCHAR;
+    \\ALTER TABLE ZTRANSACTION ADD COLUMN ZRECONCILESTATUS INTEGER;
+    \\UPDATE ZTRANSACTION SET ZCHECKNUMBER = '1042', ZRECONCILESTATUS = 2 WHERE Z_PK = 100;
+    \\UPDATE ZTRANSACTION SET ZCHECKNUMBER = '', ZRECONCILESTATUS = 1 WHERE Z_PK = 101;
+    \\UPDATE ZTRANSACTION SET ZRECONCILESTATUS = 0 WHERE Z_PK = 102;
+    \\-- A transfer marked on the split, the way current Quicken files do it;
+    \\-- 103 is marked by its target account.
+    \\UPDATE ZCASHFLOWTRANSACTIONENTRY SET ZTRANSFER = '1004' WHERE Z_PK = 1011;
 ;
 
 /// What `<bundle>/data` holds while Quicken is closed: Core Data metadata

@@ -1,7 +1,7 @@
 # 1. Native, read-only Quicken for Mac MCP server in Zig (v1)
 
 - **Date:** 2026-12-07
-- **Status:** Accepted (amended 2026-12-07: reuse, JSON results, install targets; currencies, scheduled transactions, built-in categories; category tree, totals, refunds; cash flow tool)
+- **Status:** Accepted (amended 2026-12-07: reuse, JSON results, install targets; currencies, scheduled transactions, built-in categories; category tree, totals, refunds; cash flow tool; more row fields)
 
 ## Context
 
@@ -310,3 +310,24 @@ view of spending took one `spending_by_category` call per month.
 Consequences: the version moves to 0.3.0. A negative amount on an income
 category (a paycheck deduction entered as its own split, say) counts as
 spending in both tools, as before.
+
+## Amendment (2026-12-07): check number, reconcile status and transfer flag on rows
+
+`query_transactions` rows gain three fields. They are additions, so no client
+breaks.
+
+- **`is_transfer`** uses the same test that keeps transfers out of spending: a
+  send or target account on the transaction, or a non-empty `ZTRANSFER` on the
+  split. A client can now see why a row in the list is missing from a spending
+  total.
+- **`check_number`** is `ZTRANSACTION.ZCHECKNUMBER` as text. Quicken stores
+  "none" as NULL or as an empty string; both become null.
+- **`reconcile_status`** maps `ZTRANSACTION.ZRECONCILESTATUS`: 2 is
+  `reconciled`, 1 is `cleared`, and 0 or NULL is `uncleared`. Quicken does not
+  document these values. They were read off a real file: every transaction
+  linked to a reconciliation record has status 2, none from the last 30 days
+  does, and nearly all rows downloaded from a bank that are not yet reconciled
+  have status 1. If a future Quicken version adds a value, it reads as
+  `uncleared`.
+- Not added: filters on these fields, and the name of a transfer's other
+  account. Neither was asked for.

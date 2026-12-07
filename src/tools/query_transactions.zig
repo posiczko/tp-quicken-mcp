@@ -15,7 +15,9 @@ pub const tool: tools.Tool = .{
         "appears once per category, with `note` (whole transaction) and `split_note` (that split). " ++
         "Amounts are negative for money out. Dates are inclusive and use the posted date, or the entered date when there is none. " ++
         "Text filters match anywhere in the field, ignoring case. `category` matches a category and everything beneath it. " ++
-        "Scheduled transactions are left out, and each row carries its account's currency and its `category_path`.",
+        "Scheduled transactions are left out, and each row carries its account's currency and its `category_path`. " ++
+        "`is_transfer` is true for a move between the user's own accounts, which is neither spending nor income; " ++
+        "`reconcile_status` is reconciled, cleared or uncleared; `check_number` is null when there is none.",
     .input_schema =
     \\{"type":"object","properties":{
     \\"start_date":{"type":"string","description":"On or after this date, YYYY-MM-DD"},
@@ -41,7 +43,13 @@ const sql = "WITH RECURSIVE " ++ tools.category_tree ++
     \\    p.ZNAME AS payee,
     \\    cat.ZNAME AS category, parent_cat.ZNAME AS parent_category,
     \\    COALESCE(tree.path, cat.ZNAME) AS category_path,
-    \\    s.ZAMOUNT AS amount, t.ZNOTE AS note, s.ZNOTE AS split_note
+    \\    s.ZAMOUNT AS amount, t.ZNOTE AS note, s.ZNOTE AS split_note,
+    \\    NULLIF(TRIM(t.ZCHECKNUMBER), '') AS check_number,
+    \\    -- Read off a real file: only status 2 rows belong to a reconciliation,
+    \\    -- and freshly downloaded rows are 1.
+    \\    CASE t.ZRECONCILESTATUS WHEN 2 THEN 'reconciled' WHEN 1 THEN 'cleared' ELSE 'uncleared' END AS reconcile_status,
+    \\    (t.ZTARGETACCOUNT IS NOT NULL OR t.ZSENDACCOUNT IS NOT NULL
+    \\      OR NULLIF(TRIM(s.ZTRANSFER), '') IS NOT NULL) AS is_transfer
     \\  FROM ZTRANSACTION t
     \\  JOIN ZACCOUNT a ON t.ZACCOUNT = a.Z_PK
     \\  LEFT JOIN ZUSERPAYEE p ON t.ZUSERPAYEE = p.Z_PK
@@ -89,7 +97,10 @@ const sql = "WITH RECURSIVE " ++ tools.category_tree ++
     \\    'category_path', category_path,
     \\    'amount', ROUND(amount, 2),
     \\    'note', note,
-    \\    'split_note', split_note
+    \\    'split_note', split_note,
+    \\    'check_number', check_number,
+    \\    'reconcile_status', reconcile_status,
+    \\    'is_transfer', json(CASE WHEN is_transfer THEN 'true' ELSE 'false' END)
     \\  ) ORDER BY ts DESC, transaction_id DESC, split_id) FROM page))
     \\)
 ;
@@ -162,6 +173,31 @@ test "returns one row per split, newest first" {
     try tools.expectField(rows[15], "category_path", "Food & Dining > Groceries > Organic");
     try tools.expectField(rows[16], "category_path", "Food & Dining");
     try tools.expectField(rows[6], "category_path", null);
+}
+
+test "rows carry the check number, reconcile status and a transfer flag" {
+    var t = try tools.TestRun.init(.unlocked);
+    defer t.deinit();
+    const rows = try transactions(t, "{}");
+    var seen: usize = 0;
+    for (rows) |row| {
+        const expected: struct { ?[]const u8, []const u8, bool } = switch (row.object.get("transaction_id").?.integer) {
+            100 => .{ "1042", "reconciled", false },
+            // An empty check number is no check number.
+            101 => .{ null, "cleared", false },
+            102 => .{ null, "uncleared", false },
+            // No status recorded; a transfer by its target account.
+            103 => .{ null, "uncleared", true },
+            // A transfer marked on the split.
+            110 => .{ null, "uncleared", true },
+            else => continue,
+        };
+        seen += 1;
+        if (expected[0]) |number| try tools.expectField(row, "check_number", number) else try tools.expectField(row, "check_number", null);
+        try tools.expectField(row, "reconcile_status", expected[1]);
+        try tools.expectField(row, "is_transfer", expected[2]);
+    }
+    try std.testing.expectEqual(@as(usize, 6), seen);
 }
 
 test "reports how many rows matched and their sum, whatever the limit" {
