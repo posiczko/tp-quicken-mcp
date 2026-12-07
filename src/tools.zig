@@ -28,6 +28,8 @@ pub const Tool = struct {
 pub const all = [_]Tool{
     @import("tools/list_accounts.zig").tool,
     @import("tools/list_categories.zig").tool,
+    @import("tools/query_transactions.zig").tool,
+    @import("tools/spending_by_category.zig").tool,
 };
 
 /// Runs the named tool. Its JSON result, or an error message, goes to `out`;
@@ -267,9 +269,9 @@ test "argument errors are reported before the database is touched" {
     const arena = arena_state.allocator();
     var out: Writer.Allocating = .init(arena);
 
-    const args = try json.parseFromSliceLeaky(json.Value, arena, "{\"type\":\"transfer\"}", .{});
-    try std.testing.expectEqual(Result.failed, (try call(&conn, arena, "list_categories", args, &out.writer)).?);
-    try std.testing.expectEqualStrings("Error: 'type' must be one of: expense, income; got 'transfer'", out.written());
+    const args = try json.parseFromSliceLeaky(json.Value, arena, "{\"start_date\":\"2024-13-01\"}", .{});
+    try std.testing.expectEqual(Result.failed, (try call(&conn, arena, "query_transactions", args, &out.writer)).?);
+    try std.testing.expectEqualStrings("Error: 'start_date' must be a date in YYYY-MM-DD format, got '2024-13-01'", out.written());
 }
 
 test "connection problems become readable tool errors" {
@@ -298,4 +300,6 @@ test "unknown tools return null" {
 test {
     _ = @import("tools/list_accounts.zig");
     _ = @import("tools/list_categories.zig");
+    _ = @import("tools/query_transactions.zig");
+    _ = @import("tools/spending_by_category.zig");
 }
