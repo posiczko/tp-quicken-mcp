@@ -129,8 +129,8 @@ result with `isError: true` and a message that starts with `Error:`.
 |---|---|---|
 | `account_type` | string | Only this type, ignoring case: `CHECKING`, `SAVINGS`, `CREDITCARD`, `INVESTMENT`, … |
 
-Each row has `id`, `name`, `type`, `active`, `closed`, `institution_balance` and
-`balance_as_of`. The balance is the one your bank last reported, with its date.
+Each row has `id`, `name`, `type`, `currency`, `active`, `closed`,
+`institution_balance` and `balance_as_of`. The balance is the one your bank last reported, with its date.
 It is `null` for accounts that are not connected to a bank, and it is never
 computed from transactions.
 
@@ -158,9 +158,10 @@ subcategories. User tags are not categories and are not listed.
 | `limit` | integer 1–1000 | Maximum rows (default 100) |
 
 The result has one row per split, newest first: `transaction_id`,
-`posted_date`, `account_name`, `account_type`, `payee`, `category`,
+`posted_date`, `account_name`, `account_type`, `currency`, `payee`, `category`,
 `parent_category`, `amount`, `note` (the whole transaction's memo) and
 `split_note` (that split's memo). A split transaction appears once per category.
+Scheduled transactions (reminders that have not happened yet) are left out.
 
 ### `spending_by_category`
 
@@ -171,8 +172,10 @@ The result has one row per split, newest first: `transaction_id`,
 | `account_names` | list of strings | Accounts by exact name; overrides `account_types` |
 | `group_by` | `parent_category` (default) or `category` | Grouping level |
 
-Each row has `category`, `total_amount` and `transaction_count`, largest
-spending first. Only money out counts. Transfers, transactions excluded from
+Each row has `category`, `currency`, `total_amount` and `transaction_count`,
+largest spending first. Each currency gets its own row, so a category with
+spending in two currencies appears twice and totals never mix currencies. Only
+money out counts. Transfers, scheduled transactions, transactions excluded from
 reports and income are left out, and uncategorized spending is kept as
 `(Uncategorized)`.
 

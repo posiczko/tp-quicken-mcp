@@ -7,7 +7,7 @@ const tools = @import("../tools.zig");
 
 pub const tool: tools.Tool = .{
     .name = "list_accounts",
-    .description = "List Quicken accounts with name, type, active/closed status, and the institution-reported " ++
+    .description = "List Quicken accounts with name, type, currency, active/closed status, and the institution-reported " ++
         "balance with its as-of date (null for accounts not connected to a bank). Optionally filter by account type.",
     .input_schema =
     \\{"type":"object","properties":{
@@ -22,6 +22,7 @@ const sql =
     \\  'id', a.Z_PK,
     \\  'name', a.ZNAME,
     \\  'type', a.ZTYPENAME,
+    \\  'currency', a.ZCURRENCY,
     \\  'active', json(CASE WHEN a.ZACTIVE = 1 THEN 'true' ELSE 'false' END),
     \\  'closed', json(CASE WHEN a.ZCLOSED = 1 THEN 'true' ELSE 'false' END),
     \\  'institution_balance', ROUND(a.ZONLINEBANKINGLEDGERBALANCEAMOUNT, 2),
@@ -40,23 +41,26 @@ test "lists accounts with institution balances" {
     var t = try tools.TestRun.init(.unlocked);
     defer t.deinit();
     const rows = try t.rows("list_accounts", "{}");
-    try std.testing.expectEqual(@as(usize, 3), rows.len);
+    try std.testing.expectEqual(@as(usize, 4), rows.len);
     try tools.expectField(rows[0], "name", "Everyday Checking");
     try tools.expectField(rows[0], "active", true);
     try tools.expectField(rows[0], "closed", false);
     try tools.expectField(rows[0], "institution_balance", 1234.56);
     try tools.expectField(rows[0], "balance_as_of", "2024-01-31");
+    try tools.expectField(rows[0], "currency", "USD");
     try tools.expectField(rows[1], "name", "Old Savings");
     try tools.expectField(rows[1], "closed", true);
     try tools.expectField(rows[2], "institution_balance", null);
     try tools.expectField(rows[2], "balance_as_of", null);
+    try tools.expectField(rows[3], "name", "Travel Card");
+    try tools.expectField(rows[3], "currency", "EUR");
 }
 
 test "filters by account type, ignoring case" {
     var t = try tools.TestRun.init(.unlocked);
     defer t.deinit();
     const rows = try t.rows("list_accounts", "{\"account_type\":\"creditCard\"}");
-    try std.testing.expectEqual(@as(usize, 1), rows.len);
+    try std.testing.expectEqual(@as(usize, 2), rows.len);
     try tools.expectField(rows[0], "name", "Rewards Card");
     try std.testing.expectEqual(@as(usize, 0), (try t.rows("list_accounts", "{\"account_type\":\"brokerage\"}")).len);
 }

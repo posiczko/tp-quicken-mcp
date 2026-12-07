@@ -9,7 +9,8 @@ const tools = @import("../tools.zig");
 pub const tool: tools.Tool = .{
     .name = "spending_by_category",
     .description = "Total spending per category between two dates (inclusive), largest first. Counts only money out " ++
-        "(negative splits), and leaves out transfers and transactions excluded from reports. Defaults to checking and " ++
+        "(negative splits), and leaves out transfers, scheduled transactions and transactions excluded from reports. " ++
+        "Each currency gets its own row, so totals never mix currencies. Defaults to checking and " ++
         "credit card accounts and to grouping by parent category.",
     .input_schema =
     \\{"type":"object","properties":{
@@ -27,7 +28,7 @@ const sql =
     \\WITH spend AS (
     \\  SELECT CASE WHEN ?4 = 'category' THEN COALESCE(cat.ZNAME, '(Uncategorized)')
     \\              ELSE COALESCE(parent_cat.ZNAME, cat.ZNAME, '(Uncategorized)') END AS category,
-    \\         s.ZAMOUNT AS amount, t.Z_PK AS transaction_id
+    \\         a.ZCURRENCY AS currency, s.ZAMOUNT AS amount, t.Z_PK AS transaction_id
     \\  FROM ZTRANSACTION t
     \\  JOIN ZACCOUNT a ON t.ZACCOUNT = a.Z_PK
     \\  JOIN ZCASHFLOWTRANSACTIONENTRY s ON s.ZPARENT = t.Z_PK
@@ -43,16 +44,18 @@ const sql =
     \\    AND t.ZSENDACCOUNT IS NULL
     \\    AND NULLIF(TRIM(s.ZTRANSFER), '') IS NULL
     \\    AND COALESCE(t.ZEXCLUDEFROMREPORTS, 0) = 0
+    \\    AND t.Z_ENT IS NOT (SELECT Z_ENT FROM Z_PRIMARYKEY WHERE Z_NAME = 'SmartCashFlowTransaction')
     \\), totals AS (
-    \\  SELECT category, ROUND(SUM(amount), 2) AS total_amount,
+    \\  SELECT category, currency, ROUND(SUM(amount), 2) AS total_amount,
     \\         COUNT(DISTINCT transaction_id) AS transaction_count
-    \\  FROM spend GROUP BY category
+    \\  FROM spend GROUP BY category, currency
     \\)
     \\SELECT json_group_array(json_object(
     \\  'category', category,
+    \\  'currency', currency,
     \\  'total_amount', total_amount,
     \\  'transaction_count', transaction_count
-    \\) ORDER BY total_amount, category)
+    \\) ORDER BY total_amount, category, currency)
     \\FROM totals
 ;
 
@@ -85,6 +88,7 @@ test "groups January spending by parent category" {
     try tools.expectField(rows[0], "category", "Food & Dining");
     try tools.expectField(rows[0], "total_amount", -145.5);
     try tools.expectField(rows[0], "transaction_count", 2);
+    try tools.expectField(rows[0], "currency", "USD");
     try tools.expectField(rows[1], "category", "(Uncategorized)");
     try tools.expectField(rows[1], "total_amount", -12.25);
 }
@@ -105,6 +109,22 @@ test "groups by subcategory and filters accounts" {
 
     const savings = try t.rows("spending_by_category", "{\"start_date\":\"2024-01-01\",\"end_date\":\"2024-01-31\",\"account_types\":[\"SAVINGS\"]}");
     try std.testing.expectEqual(@as(usize, 0), savings.len);
+}
+
+test "keeps currencies apart and leaves scheduled transactions out" {
+    var t = try tools.TestRun.init(.unlocked);
+    defer t.deinit();
+    const rows = try t.rows("spending_by_category", "{\"start_date\":\"2023-12-01\",\"end_date\":\"2024-01-31\"}");
+    // The scheduled -999 reminder on 2024-01-31 is not spending.
+    try std.testing.expectEqual(@as(usize, 3), rows.len);
+    try tools.expectField(rows[0], "category", "Food & Dining");
+    try tools.expectField(rows[0], "currency", "USD");
+    try tools.expectField(rows[0], "total_amount", -145.5);
+    try tools.expectField(rows[1], "category", "Food & Dining");
+    try tools.expectField(rows[1], "currency", "EUR");
+    try tools.expectField(rows[1], "total_amount", -40.0);
+    try tools.expectField(rows[1], "transaction_count", 1);
+    try tools.expectField(rows[2], "category", "(Uncategorized)");
 }
 
 test "requires an ordered date range" {

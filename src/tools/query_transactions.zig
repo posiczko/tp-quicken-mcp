@@ -10,7 +10,8 @@ pub const tool: tools.Tool = .{
     .description = "Query Quicken transactions, newest first. Returns one row per split, so a split transaction " ++
         "appears once per category, with `note` (whole transaction) and `split_note` (that split). " ++
         "Amounts are negative for money out. Dates are inclusive and use the posted date, or the entered date when there is none. " ++
-        "Text filters match anywhere in the field, ignoring case.",
+        "Text filters match anywhere in the field, ignoring case. Scheduled transactions are left out, and each row " ++
+        "carries its account's currency.",
     .input_schema =
     \\{"type":"object","properties":{
     \\"start_date":{"type":"string","description":"On or after this date, YYYY-MM-DD"},
@@ -32,7 +33,8 @@ const sql =
     \\WITH matched AS (
     \\  SELECT t.Z_PK AS transaction_id, s.Z_PK AS split_id,
     \\    COALESCE(t.ZPOSTEDDATE, t.ZENTEREDDATE) AS ts,
-    \\    a.ZNAME AS account_name, a.ZTYPENAME AS account_type, p.ZNAME AS payee,
+    \\    a.ZNAME AS account_name, a.ZTYPENAME AS account_type, a.ZCURRENCY AS currency,
+    \\    p.ZNAME AS payee,
     \\    cat.ZNAME AS category, parent_cat.ZNAME AS parent_category,
     \\    s.ZAMOUNT AS amount, t.ZNOTE AS note, s.ZNOTE AS split_note
     \\  FROM ZTRANSACTION t
@@ -42,7 +44,9 @@ const sql =
     \\  LEFT JOIN ZTAG cat ON s.ZCATEGORYTAG = cat.Z_PK
     \\    AND cat.Z_ENT = (SELECT Z_ENT FROM Z_PRIMARYKEY WHERE Z_NAME = 'CategoryTag')
     \\  LEFT JOIN ZTAG parent_cat ON cat.ZPARENTCATEGORY = parent_cat.Z_PK
-    \\  WHERE (?1 IS NULL OR COALESCE(t.ZPOSTEDDATE, t.ZENTEREDDATE) >= ?1)
+    \\  -- Scheduled reminders share ZTRANSACTION but have not happened.
+    \\  WHERE t.Z_ENT IS NOT (SELECT Z_ENT FROM Z_PRIMARYKEY WHERE Z_NAME = 'SmartCashFlowTransaction')
+    \\    AND (?1 IS NULL OR COALESCE(t.ZPOSTEDDATE, t.ZENTEREDDATE) >= ?1)
     \\    AND (?2 IS NULL OR COALESCE(t.ZPOSTEDDATE, t.ZENTEREDDATE) < ?2)
     \\    AND (?3 IS NULL OR UPPER(a.ZTYPENAME) IN (SELECT UPPER(value) FROM json_each(?3)))
     \\    AND (?4 IS NULL OR a.ZNAME IN (SELECT value FROM json_each(?4)))
@@ -62,6 +66,7 @@ const sql =
     \\  'posted_date', date(ts + 978307200, 'unixepoch'),
     \\  'account_name', account_name,
     \\  'account_type', account_type,
+    \\  'currency', currency,
     \\  'payee', payee,
     \\  'category', category,
     \\  'parent_category', parent_category,
@@ -106,12 +111,20 @@ test "returns one row per split, newest first" {
     defer t.deinit();
     const rows = try t.rows("query_transactions", "{}");
     var buf: [16]i64 = undefined;
-    try std.testing.expectEqualSlices(i64, &.{ 106, 101, 105, 104, 103, 102, 100, 100 }, transactionIds(rows, &buf));
+    try std.testing.expectEqualSlices(i64, &.{ 106, 101, 105, 104, 103, 102, 100, 100, 108 }, transactionIds(rows, &buf));
+    try tools.expectField(rows[0], "currency", "USD");
+    try tools.expectField(rows[8], "currency", "EUR");
     try tools.expectField(rows[6], "category", "Groceries");
     try tools.expectField(rows[6], "parent_category", "Food & Dining");
     try tools.expectField(rows[6], "note", "weekly shop");
     try tools.expectField(rows[7], "split_note", "coffee beans");
     try tools.expectField(rows[7], "amount", -20.0);
+}
+
+test "scheduled transactions are left out" {
+    var t = try tools.TestRun.init(.unlocked);
+    defer t.deinit();
+    try std.testing.expectEqual(@as(usize, 0), (try t.rows("query_transactions", "{\"text\":\"rent reminder\"}")).len);
 }
 
 test "dates are inclusive and fall back to the entered date" {
@@ -129,11 +142,11 @@ test "filters by account, amount, payee, category and text" {
     defer t.deinit();
     var buf: [16]i64 = undefined;
     try std.testing.expectEqualSlices(i64, &.{ 101, 104 }, transactionIds(try t.rows("query_transactions", "{\"account_names\":[\"Rewards Card\"]}"), &buf));
-    try std.testing.expectEqualSlices(i64, &.{ 101, 104 }, transactionIds(try t.rows("query_transactions", "{\"account_types\":\"creditcard\"}"), &buf));
+    try std.testing.expectEqualSlices(i64, &.{ 101, 104, 108 }, transactionIds(try t.rows("query_transactions", "{\"account_types\":\"creditcard\"}"), &buf));
     try std.testing.expectEqualSlices(i64, &.{ 106, 101, 103, 100 }, transactionIds(try t.rows("query_transactions", "{\"max_amount\":-45.5}"), &buf));
     try std.testing.expectEqualSlices(i64, &.{102}, transactionIds(try t.rows("query_transactions", "{\"min_amount\":\"0\"}"), &buf));
     try std.testing.expectEqualSlices(i64, &.{ 101, 105 }, transactionIds(try t.rows("query_transactions", "{\"payee_search\":\"LUNA\"}"), &buf));
-    try std.testing.expectEqualSlices(i64, &.{ 106, 101, 105, 100, 100 }, transactionIds(try t.rows("query_transactions", "{\"category\":\"food\"}"), &buf));
+    try std.testing.expectEqualSlices(i64, &.{ 106, 101, 105, 100, 100, 108 }, transactionIds(try t.rows("query_transactions", "{\"category\":\"food\"}"), &buf));
     try std.testing.expectEqualSlices(i64, &.{100}, transactionIds(try t.rows("query_transactions", "{\"text\":\"Coffee\"}"), &buf));
     try std.testing.expectEqualSlices(i64, &.{ 100, 100 }, transactionIds(try t.rows("query_transactions", "{\"text\":\"weekly\"}"), &buf));
 }

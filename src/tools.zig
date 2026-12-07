@@ -102,7 +102,9 @@ pub const Args = struct {
         const v = a.get(name) orelse return default;
         return switch (v) {
             .integer => |i| i,
-            .float => |f| if (@round(f) == f) @trunc(f) else a.fail("'{s}' must be an integer", .{name}),
+            // The range check comes first: converting a float outside i64 is
+            // a panic, and one bad argument must not take the server down.
+            .float => |f| if (f >= -0x1p63 and f < 0x1p63 and @round(f) == f) @trunc(f) else a.fail("'{s}' must be an integer", .{name}),
             .string => |s| std.fmt.parseInt(i64, std.mem.trim(u8, s, " "), 10) catch a.fail("'{s}' must be an integer", .{name}),
             else => a.fail("'{s}' must be an integer", .{name}),
         };
@@ -272,6 +274,21 @@ test "argument errors are reported before the database is touched" {
     const args = try json.parseFromSliceLeaky(json.Value, arena, "{\"start_date\":\"2024-13-01\"}", .{});
     try std.testing.expectEqual(Result.failed, (try call(&conn, arena, "query_transactions", args, &out.writer)).?);
     try std.testing.expectEqualStrings("Error: 'start_date' must be a date in YYYY-MM-DD format, got '2024-13-01'", out.written());
+}
+
+test "numbers too large for an integer are argument errors, not crashes" {
+    var conn: Connection = .{ .io = std.testing.io, .gpa = std.testing.allocator, .configured_path = null };
+    defer conn.deinit();
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    for ([_][]const u8{ "{\"limit\":1e300}", "{\"limit\":-1e300}", "{\"limit\":9.3e18}" }) |raw| {
+        var out: Writer.Allocating = .init(arena);
+        const args = try json.parseFromSliceLeaky(json.Value, arena, raw, .{});
+        try std.testing.expectEqual(Result.failed, (try call(&conn, arena, "query_transactions", args, &out.writer)).?);
+        try std.testing.expectEqualStrings("Error: 'limit' must be an integer", out.written());
+    }
 }
 
 test "connection problems become readable tool errors" {
