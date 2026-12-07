@@ -2,11 +2,16 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-## Project state
+## What this is
 
-`tp-quicken-mcp` is an MCP server (for Quicken) written in Zig. The repo is still the
-unmodified `zig init` scaffold: `src/` holds template code only, and there are no
-dependencies, README, or ADRs yet. Replace the template code as real functionality lands.
+`tp-quicken-mcp` is a read-only MCP server for Quicken for Mac. It is a single Zig binary
+(`tp_quicken_mcp`) that speaks JSON-RPC 2.0 over stdio, with four tools: `list_accounts`,
+`list_categories`, `query_transactions` and `spending_by_category`. It has no package
+dependencies. SQLite is linked statically from Homebrew through hand-written `extern`
+declarations in `src/sqlite.zig`, with no headers and no translate-c. `README.md` is the
+user-facing reference, and `docs/adr/` records the design decisions. Much of the plumbing is
+copied from the sibling projects `../tp-things3-mcp` and `../tp-imap-mcp`, and each file
+names its origin.
 
 ## Toolchain
 
@@ -14,28 +19,43 @@ Zig **0.17.1** (`minimum_zig_version` in `build.zig.zon`). APIs differ sharply f
 Zig: `main` takes `std.process.Init`, I/O goes through an explicit `std.Io` instance, and
 `std.ArrayList` is unmanaged (allocator passed per call). Load the `zig-0.17` skill before
 writing or reviewing Zig here; reach for the other `zig-*` skills by topic (build system,
-JSON, testing, HTTP).
+JSON, testing, HTTP). Requires `brew install sqlite` (≥ 3.44, which a test enforces).
 
 ## Commands
 
-- Build: `zig build` (output in `zig-out/bin/tp_quicken_mcp`)
-- Run: `zig build run -- <args>`
-- All tests: `zig build test --summary all`
-- Single test in the library module: `zig test src/root.zig --test-filter "<name substring>"`
-  (`src/main.zig` imports the `tp_quicken_mcp` module, so its tests only run via `zig build test`)
-- Fuzz: `zig build test --fuzz -Doptimize=ReleaseFast`
-- Format: `zig fmt .`
-- Full rebuild: `zig build clean` (removes `zig-out/` and `.zig-cache/` in the build root only;
-  a custom `--prefix` and the global package cache are left alone)
+- Build: `zig build -Doptimize=safe` (output in `zig-out/bin/tp_quicken_mcp`)
+- All tests: `zig build test --summary all` (library, executable and `tools/mcp_config.zig`)
+- One test, or a group, by name substring (library module only):
+  `zig test src/root.zig -lc /opt/homebrew/opt/sqlite/lib/libsqlite3.a --test-filter "<name>"`
+- Format: `zig fmt src tools build.zig` (CI-style check: `zig fmt --check src tools build.zig`)
+- Install: `zig build install-local`, `install-claude-code`, `install-claude-desktop` and
+  `install-chatgpt` (plus `uninstall-*`). The client entry comes from `config/mcp.json`,
+  which is git-ignored and copied from `config/mcp.example.json`.
+- Full rebuild: `zig build clean`
 
-## Layout
+To drive the server by hand, pipe JSON lines into it (see README "Verify by hand"). All
+tools are reads, so they are safe to run against the user's real file. Set
+`TP_QUICKEN_MCP_AUDIT=0` for ad-hoc runs to keep them out of the user's audit log.
 
-`build.zig` defines two modules with separate test runners:
+## Architecture
 
-- `tp_quicken_mcp` (root `src/root.zig`): the reusable library module, exported to
-  package consumers. Business logic belongs here.
-- The executable's root module (`src/main.zig`): thin entry point that imports
-  `tp_quicken_mcp`. An MCP server over stdio must keep stdout for protocol messages only;
-  send diagnostics to stderr (`std.debug.print` / `std.log`).
+Request flow: `main.zig` reads one line from stdin. `mcp.handleMessage` handles the
+JSON-RPC. For `tools/call` it runs `tools.call`, which parses the arguments (`tools.Args`),
+gets the database from `quicken_db.Connection.get()` and runs that tool's single static
+SQL query. SQLite builds the result with `json_group_array(json_object(...))`, and list
+filters are bound as JSON arrays read with `json_each(?)`. `mcp.zig` appends every
+`tools/call` to the audit log (`audit.zig`, ADR 0002); logging never fails a call.
 
-New source files are only reachable by consumers if re-exported from `src/root.zig`.
+Invariants:
+
+- The Quicken database is opened **only** read-only (`sqlite.Db.open(path, .read_only)`).
+  `.read_write_create` exists for test fixtures.
+- stdout carries protocol messages only. Diagnostics go to stderr via `std.log`.
+- Messages returned to clients never include the Quicken file's path.
+- Quicken swaps `<bundle>/data` for an encrypted stub when it closes the file, so
+  `Connection.get()` checks the inode on every call and reports `QuickenNotRunning` when
+  `ZACCOUNT` is missing.
+- Tests use the synthetic fixture in `src/fixture.zig`; never commit real financial data.
+  Expected failures are logged at `warn`, and tests that trigger them set
+  `std.testing.log_level = .err`.
+- New tools go in `src/tools/<name>.zig` and are registered in `tools.all`.

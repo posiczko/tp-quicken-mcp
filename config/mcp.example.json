@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "quicken": {
+      "command": "@TP_QUICKEN_MCP@",
+      "env": {
+        "QUICKEN_DB_PATH": "/Users/you/Documents/Your Finances.quicken"
+      }
+    }
+  }
+}

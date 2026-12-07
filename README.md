@@ -1,0 +1,209 @@
+# tp-quicken-mcp
+
+A [Model Context Protocol](https://modelcontextprotocol.io) (MCP) server for
+[Quicken for Mac](https://www.quicken.com/mac). It lets an MCP client such as
+Claude Code, Claude Desktop or ChatGPT read your accounts, categories and
+transactions. The server is a single Zig binary of about 2 MB, with SQLite linked
+in statically, no runtime and no package dependencies.
+
+**It only reads.** The Quicken database is opened read-only, and no tool
+changes anything.
+
+## Contents
+
+- [Requirements](#requirements)
+- [Build and install](#build-and-install)
+- [Client configuration](#client-configuration)
+- [Environment variables](#environment-variables)
+- [Audit log](#audit-log)
+- [Tool reference](#tool-reference)
+- [Verify by hand](#verify-by-hand)
+- [Design decisions](#design-decisions)
+- [Credits](#credits)
+
+## Requirements
+
+- macOS with Quicken for Mac. On Intel Macs, Homebrew lives in `/usr/local`, so
+  build with `-Dsqlite-prefix=/usr/local/opt/sqlite`.
+- [Zig](https://ziglang.org) 0.17.1 (`brew install zig`).
+- SQLite 3.44 or newer from Homebrew (`brew install sqlite`). It is linked in
+  statically at build time, so the built binary doesn't need Homebrew.
+- **Quicken must be running with the file open.** While Quicken is closed, a
+  `.quicken` bundle's `data` file is a small stub and the real data is
+  encrypted. The server then answers every tool call with "the Quicken data is
+  locked". Open the file in Quicken and ask again. The server notices when
+  Quicken opens or closes the file, so it doesn't need a restart.
+
+## Build and install
+
+```bash
+zig build -Doptimize=safe          # builds zig-out/bin/tp_quicken_mcp
+zig build test --summary all       # runs the tests
+zig build install-local -Doptimize=safe   # copies it to ~/.local/bin/tp_quicken_mcp
+```
+
+To link a SQLite other than Homebrew's, pass its prefix:
+`zig build -Dsqlite-prefix=/path/to/sqlite`. The build expects
+`<prefix>/lib/libsqlite3.a`.
+
+## Client configuration
+
+The install steps register the server with an MCP client. They take the entry
+from `config/mcp.json`, which holds the path to your Quicken file and is not
+committed. Create it first:
+
+```bash
+cp config/mcp.example.json config/mcp.json
+# then set QUICKEN_DB_PATH in config/mcp.json to your .quicken file
+```
+
+| Client | Install | Uninstall | What it does |
+|---|---|---|---|
+| Claude Code | `zig build install-claude-code -Doptimize=safe` | `zig build uninstall-claude-code` | Runs `claude mcp add-json --scope user` |
+| Claude Desktop | `zig build install-claude-desktop -Doptimize=safe` | `zig build uninstall-claude-desktop` | Edits `claude_desktop_config.json`; restart Claude afterwards |
+| ChatGPT desktop and Codex CLI | `zig build install-chatgpt -Doptimize=safe` | `zig build uninstall-chatgpt` | Edits `~/.codex/config.toml` (or `$CODEX_HOME`) |
+
+Each install step first runs `install-local`, so the client always starts
+`~/.local/bin/tp_quicken_mcp`. A config file is backed up to `<file>.bak` before
+it is changed, and the other servers in it are kept.
+
+To register by hand with Claude Code:
+
+```bash
+claude mcp add --scope user quicken \
+  -e QUICKEN_DB_PATH="/Users/you/Documents/Your Finances.quicken" \
+  -- /Users/you/.local/bin/tp_quicken_mcp
+```
+
+## Environment variables
+
+| Variable | Meaning |
+|---|---|
+| `QUICKEN_DB_PATH` | The Quicken file: a `.quicken` bundle, or the `data` file inside it. The `--db <path>` argument overrides it. |
+| `TP_QUICKEN_MCP_AUDIT` | `0`, `false` or `no` turns the audit log off. It is on by default. |
+| `TP_QUICKEN_MCP_AUDIT_FILE` | An absolute path for the audit log, instead of the default. |
+| `XDG_STATE_HOME` | Base directory of the default audit log location. |
+
+The server starts without a configured file. Tool calls then answer with
+"no Quicken file is configured". When the server starts, it prints one line to
+stderr with the SQLite version, whether a file is configured, and the audit
+log path.
+
+## Audit log
+
+Every tool call is appended as one JSON line to
+`~/.local/state/tp-quicken-mcp/audit.log` (`$XDG_STATE_HOME/tp-quicken-mcp/`
+when that is set). The file has mode `0600` and its directory `0700`. A line
+holds the time, tool, arguments, outcome and duration. **Results are logged only
+as their size and row count**, so balances, payees and amounts never reach the
+log:
+
+```json
+{"ts":"2026-12-07T16:31:05Z","tool":"list_accounts","args":{},"outcome":"ok","result":{"bytes":812,"items":6},"ms":2}
+```
+
+The log rotates at 10 MB and keeps `audit.log.1` and `audit.log.2`. A problem
+writing it never fails a tool call. See [ADR 0002](docs/adr/0002-audit-log-of-tool-calls.md).
+
+## Tool reference
+
+Each tool returns a JSON array of objects as its text result. A failure is a
+result with `isError: true` and a message that starts with `Error:`.
+
+### Conventions
+
+- **Dates** are `YYYY-MM-DD`, inclusive, with day boundaries in UTC (as in the
+  reference server). A transaction's date is its posted date, or its entered
+  date when there is no posted date.
+- **Amounts** are negative for money out and are rounded to cents.
+- **Text filters** match anywhere in the field, literally (`%` and `_` have no
+  special meaning). Case is ignored for ASCII letters only, so `café` matches
+  `Café` but `CAFÉ` does not.
+- **Arguments are forgiving.** Numbers may be sent as strings, and lists may be
+  sent as JSON arrays, as JSON-encoded strings, or as comma-separated strings.
+  Empty strings count as absent.
+
+### `list_accounts`
+
+| Argument | Type | Meaning |
+|---|---|---|
+| `account_type` | string | Only this type, ignoring case: `CHECKING`, `SAVINGS`, `CREDITCARD`, `INVESTMENT`, … |
+
+Each row has `id`, `name`, `type`, `active`, `closed`, `institution_balance` and
+`balance_as_of`. The balance is the one your bank last reported, with its date.
+It is `null` for accounts that are not connected to a bank, and it is never
+computed from transactions.
+
+### `list_categories`
+
+| Argument | Type | Meaning |
+|---|---|---|
+| `type` | `expense` or `income` | Only categories of this type |
+
+Each row has `id`, `name`, `internal_name`, `type` (`expense`, `income` or
+`other`) and `parent_category`. Each parent comes first, followed by its
+subcategories. User tags are not categories and are not listed.
+
+### `query_transactions`
+
+| Argument | Type | Meaning |
+|---|---|---|
+| `start_date`, `end_date` | `YYYY-MM-DD` | Date range, inclusive |
+| `account_types` | list of strings | Only these account types |
+| `account_names` | list of strings | Only these accounts, by exact name |
+| `min_amount`, `max_amount` | number | Split amount bounds (`max_amount: -100` means outflows of 100 or more) |
+| `payee_search` | string | Payee contains this |
+| `category` | string | Category or parent category contains this |
+| `text` | string | Payee, transaction note or split note contains this |
+| `limit` | integer 1–1000 | Maximum rows (default 100) |
+
+The result has one row per split, newest first: `transaction_id`,
+`posted_date`, `account_name`, `account_type`, `payee`, `category`,
+`parent_category`, `amount`, `note` (the whole transaction's memo) and
+`split_note` (that split's memo). A split transaction appears once per category.
+
+### `spending_by_category`
+
+| Argument | Type | Meaning |
+|---|---|---|
+| `start_date`, `end_date` | `YYYY-MM-DD`, required | Date range, inclusive |
+| `account_types` | list of strings | Default `["CHECKING","CREDITCARD"]` |
+| `account_names` | list of strings | Accounts by exact name; overrides `account_types` |
+| `group_by` | `parent_category` (default) or `category` | Grouping level |
+
+Each row has `category`, `total_amount` and `transaction_count`, largest
+spending first. Only money out counts. Transfers, transactions excluded from
+reports and income are left out, and uncategorized spending is kept as
+`(Uncategorized)`.
+
+## Verify by hand
+
+The server speaks newline-delimited JSON-RPC on stdin and stdout, so you can
+drive it with `printf`:
+
+```bash
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}' \
+  '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+  '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_accounts","arguments":{}}}' \
+| TP_QUICKEN_MCP_AUDIT=0 QUICKEN_DB_PATH="/path/to/Your Finances.quicken" zig-out/bin/tp_quicken_mcp
+```
+
+With Quicken closed, the third answer is the "data is locked" error. With the
+file open in Quicken, it lists your accounts.
+
+## Design decisions
+
+Recorded as ADRs in [`docs/adr/`](docs/adr/):
+[0001](docs/adr/0001-native-read-only-quicken-mcp-v1.md) covers the design and
+its amendment, and [0002](docs/adr/0002-audit-log-of-tool-calls.md) covers the
+audit log.
+
+## Credits
+
+- [dweekly/quicken-mac-mcp](https://github.com/dweekly/quicken-mac-mcp) (MIT),
+  for the Quicken for Mac schema knowledge and the SQL that the tools port.
+- [sgoley/quicken-mcp-server](https://github.com/sgoley/quicken-mcp-server),
+  for the ideas of account balances and a free-text search.
+- The SQLite wrapper, MCP layer, argument parsing, audit log and install steps
+  come from the sibling projects tp-things3-mcp and tp-imap-mcp.
