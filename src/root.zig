@@ -7,6 +7,7 @@ pub const sqlite = @import("sqlite.zig");
 pub const dates = @import("dates.zig");
 pub const quicken_db = @import("quicken_db.zig");
 pub const tools = @import("tools.zig");
+pub const audit = @import("audit.zig");
 
 /// Scaffold placeholder still used by the scaffold main.zig; removed in Task 7.
 pub fn printAnotherMessage(writer: *Io.Writer) Io.Writer.Error!void {
