@@ -54,7 +54,7 @@ test "lists categories, parents before their subcategories, without user tags" {
     var t = try tools.TestRun.init(.unlocked);
     defer t.deinit();
     const rows = try t.rows("list_categories", "{}");
-    const names = [_][]const u8{ "Adjustment", "Client Fees", "Consulting Costs", "Food & Dining", "Groceries", "Organic", "Restaurants", "Salary", "Transfer", "Credit Card Payment" };
+    const names = [_][]const u8{ "Adjustment", "Client Fees", "Consulting Costs", "Food & Dining", "Groceries", "Organic", "Restaurants", "Salary", "Transfer", "Credit Card Payment", "Uncategorized" };
     try std.testing.expectEqual(names.len, rows.len);
     for (names, rows) |name, row| try tools.expectField(row, "name", name);
     try tools.expectField(rows[0], "type", "other");

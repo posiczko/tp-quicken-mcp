@@ -130,7 +130,8 @@ one was chosen.
   counted. Recategorize it in Quicken as Credit Card Payment to drop it from
   spending.
 - **Income** is every other counted amount coming in: paychecks, interest,
-  deposits with no category. `cash_flow` applies the same exclusions as
+  deposits with no category. Deposits with no category are also reported
+  apart as `uncategorized_income`, and on a credit card they are left out. `cash_flow` applies the same exclusions as
   spending, so a transfer in is not income, and its `spending` figure equals
   `spending_by_category` for the same dates and accounts.
 - **Categories are a tree.** A category's total includes everything beneath
@@ -304,13 +305,21 @@ Uncategorized category is kept too, because it holds real purchases.
 | `account_names` | list of strings | Accounts by exact name; overrides `account_types` |
 
 Each row has `period` (`2026-11`, or `2026` by year), `currency`, `income`,
-`spending`, `net` and `transaction_count`, oldest period first.
+`uncategorized_income`, `spending`, `net` and `transaction_count`, oldest
+period first.
 
 - **Spending** is negative and is counted exactly as in
   `spending_by_category`: money out minus refunds, with the same things left
   out. For the same dates and accounts the two tools give the same total.
 - **Income** is every other counted amount: money in on an income category,
   a business income category or no category.
+- **Uncategorized income.** `uncategorized_income` is the part of `income`
+  that has no category (none at all, or Quicken's Uncategorized). The server
+  cannot tell whether such a deposit is income or a transfer that was not
+  marked as one, so treat it as unverified. Categorize it in Quicken to settle
+  it.
+- **Credit cards.** Money in with no category on a credit card account is a
+  payment or a credit, never income. It is left out of `income` and `net`.
 - **Net** is `income` plus `spending`.
 - **Partial periods.** A range that starts or ends inside a month gives a row
   for the part of that month it covers.

@@ -149,19 +149,19 @@ const expectIds = struct {
 test "returns one row per split, newest first" {
     var t = try tools.TestRun.init(.unlocked);
     defer t.deinit();
-    try expectIds(&.{ 106, 101, 105, 104, 103, 102, 100, 100, 108, 110, 109, 112, 111, 111 }, try ids(t, "{}"));
+    try expectIds(&.{ 115, 114, 113, 106, 101, 105, 104, 103, 102, 100, 100, 108, 110, 109, 112, 111, 111 }, try ids(t, "{}"));
     const rows = try transactions(t, "{}");
     try tools.expectField(rows[0], "currency", "USD");
-    try tools.expectField(rows[8], "currency", "EUR");
-    try tools.expectField(rows[6], "category", "Groceries");
-    try tools.expectField(rows[6], "parent_category", "Food & Dining");
-    try tools.expectField(rows[6], "category_path", "Food & Dining > Groceries");
-    try tools.expectField(rows[6], "note", "weekly shop");
-    try tools.expectField(rows[7], "split_note", "coffee beans");
-    try tools.expectField(rows[7], "amount", -20.0);
-    try tools.expectField(rows[12], "category_path", "Food & Dining > Groceries > Organic");
-    try tools.expectField(rows[13], "category_path", "Food & Dining");
-    try tools.expectField(rows[3], "category_path", null);
+    try tools.expectField(rows[11], "currency", "EUR");
+    try tools.expectField(rows[9], "category", "Groceries");
+    try tools.expectField(rows[9], "parent_category", "Food & Dining");
+    try tools.expectField(rows[9], "category_path", "Food & Dining > Groceries");
+    try tools.expectField(rows[9], "note", "weekly shop");
+    try tools.expectField(rows[10], "split_note", "coffee beans");
+    try tools.expectField(rows[10], "amount", -20.0);
+    try tools.expectField(rows[15], "category_path", "Food & Dining > Groceries > Organic");
+    try tools.expectField(rows[16], "category_path", "Food & Dining");
+    try tools.expectField(rows[6], "category_path", null);
 }
 
 test "reports how many rows matched and their sum, whatever the limit" {
@@ -169,7 +169,7 @@ test "reports how many rows matched and their sum, whatever the limit" {
     defer t.deinit();
     const cut = try query(t, "{\"limit\":\"2\"}");
     try std.testing.expectEqual(@as(usize, 2), cut.get("transactions").?.array.items.len);
-    try std.testing.expectEqual(@as(i64, 14), cut.get("total_rows").?.integer);
+    try std.testing.expectEqual(@as(i64, 17), cut.get("total_rows").?.integer);
     try std.testing.expect(cut.get("truncated").?.bool);
     // One entry per currency, over every matching row, not only those returned.
     const totals = cut.get("totals").?.array.items;
@@ -178,9 +178,9 @@ test "reports how many rows matched and their sum, whatever the limit" {
     try tools.expectField(totals[0], "amount", -40.0);
     try tools.expectField(totals[0], "rows", 1);
     try tools.expectField(totals[1], "currency", "USD");
-    try tools.expectField(totals[1], "amount", 2025.25);
-    try tools.expectField(totals[1], "rows", 13);
-    try tools.expectField(totals[1], "transactions", 11);
+    try tools.expectField(totals[1], "amount", 2370.25);
+    try tools.expectField(totals[1], "rows", 16);
+    try tools.expectField(totals[1], "transactions", 14);
 
     const whole = try query(t, "{\"payee_search\":\"luna\"}");
     try std.testing.expect(!whole.get("truncated").?.bool);
@@ -211,10 +211,10 @@ test "dates are inclusive and fall back to the entered date" {
 test "filters by account, amount, payee and text" {
     var t = try tools.TestRun.init(.unlocked);
     defer t.deinit();
-    try expectIds(&.{ 101, 104, 112 }, try ids(t, "{\"account_names\":[\"Rewards Card\"]}"));
-    try expectIds(&.{ 101, 104, 108, 112 }, try ids(t, "{\"account_types\":\"creditcard\"}"));
+    try expectIds(&.{ 115, 114, 101, 104, 112 }, try ids(t, "{\"account_names\":[\"Rewards Card\"]}"));
+    try expectIds(&.{ 115, 114, 101, 104, 108, 112 }, try ids(t, "{\"account_types\":\"creditcard\"}"));
     try expectIds(&.{ 106, 101, 103, 100, 109 }, try ids(t, "{\"max_amount\":-45.5}"));
-    try expectIds(&.{ 102, 112 }, try ids(t, "{\"min_amount\":\"0\"}"));
+    try expectIds(&.{ 115, 114, 113, 102, 112 }, try ids(t, "{\"min_amount\":\"0\"}"));
     try expectIds(&.{ 101, 105, 112 }, try ids(t, "{\"payee_search\":\"LUNA\"}"));
     try expectIds(&.{100}, try ids(t, "{\"text\":\"Coffee\"}"));
     try expectIds(&.{ 100, 100 }, try ids(t, "{\"text\":\"weekly\"}"));

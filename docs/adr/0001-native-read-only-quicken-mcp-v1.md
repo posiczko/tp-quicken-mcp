@@ -284,8 +284,17 @@ view of spending took one `spending_by_category` call per month.
   tools use them, and a test holds their spending totals equal. Two tools that
   disagreed about a month's spending would be worse than having one tool.
 - **Income is the remainder.** Every counted split is either spending (money
-  out, or a refund on an expense category) or income. So `net` is the plain sum
-  of counted splits, and nothing is dropped between the two columns.
+  out, or a refund on an expense category) or income, with the one exception
+  below.
+- **Uncategorized money in is flagged, and dropped on credit cards.** On the
+  real file more than half of a year's income had no category. In checking it
+  may be income or an unmarked transfer, and the data cannot say which, so it
+  stays in `income` and is also reported as `uncategorized_income`. On a
+  credit card account it is a payment or a credit, never income, so
+  `cash_flow` leaves it out of `income` and `net`. "No category" means none at
+  all or Quicken's built-in Uncategorized (`tools.is_uncategorized`). The
+  spending side keeps its known gap: an uncategorized payment out of checking
+  still counts as spending.
 - **Spending stays negative,** as in `spending_by_category`, so `net` is
   `income + spending`.
 - **Same default accounts as spending** (checking and credit card), so the

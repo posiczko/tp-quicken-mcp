@@ -41,7 +41,8 @@ pub const unlocked_sql =
     \\  (18, 76, 3, NULL, 'consulting', 'Consulting Costs'),
     \\  (19, 76, 4, NULL, 'client fees', 'Client Fees'),
     \\  -- A third level: Food & Dining > Groceries > Organic.
-    \\  (20, 76, 1, 11, 'organic', 'Organic');
+    \\  (20, 76, 1, 11, 'organic', 'Organic'),
+    \\  (21, 76, 0, NULL, 'Uncategorized', 'Uncategorized');
     \\
     \\CREATE TABLE ZUSERPAYEE (Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, ZINTERNALNAME VARCHAR, ZNAME VARCHAR);
     \\INSERT INTO ZUSERPAYEE VALUES (20, 1, NULL, 'Whole Foods'), (21, 1, NULL, 'Café Luna'),
@@ -69,7 +70,12 @@ pub const unlocked_sql =
     \\  -- Spending on a third-level category and directly on a top-level one,
     \\  -- then a refund on the card.
     \\  (111, 80, 0, 1, NULL, NULL, 20, 723427200, 723427200, NULL),
-    \\  (112, 80, 0, 2, NULL, NULL, 21, 723427200, 723427200, 'refund');
+    \\  (112, 80, 0, 2, NULL, NULL, 21, 723427200, 723427200, 'refund'),
+    \\  -- March: money in with no category. A deposit in checking may be income;
+    \\  -- on a card it is a payment or a credit, never income.
+    \\  (113, 80, 0, 1, NULL, NULL, NULL, 731764800, 731764800, NULL),
+    \\  (114, 80, 0, 2, NULL, NULL, NULL, 731764800, 731764800, NULL),
+    \\  (115, 80, 0, 2, NULL, NULL, NULL, 731764800, 731764800, NULL);
     \\
     \\CREATE TABLE ZCASHFLOWTRANSACTIONENTRY (Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, ZCATEGORYTAG INTEGER,
     \\  ZPARENT INTEGER, ZAMOUNT DECIMAL, ZNOTE VARCHAR, ZTRANSFER VARCHAR);
@@ -88,7 +94,10 @@ pub const unlocked_sql =
     \\  (1011, 16, 17, 110, -5.0, NULL, NULL),
     \\  (1012, 16, 20, 111, -30.0, NULL, NULL),
     \\  (1013, 16, 12, 112, 15.0, NULL, NULL),
-    \\  (1014, 16, 10, 111, -7.0, NULL, NULL);
+    \\  (1014, 16, 10, 111, -7.0, NULL, NULL),
+    \\  (1015, 16, NULL, 113, 250.0, NULL, NULL),
+    \\  (1016, 16, 21, 114, 75.0, NULL, NULL),
+    \\  (1017, 16, NULL, 115, 20.0, NULL, NULL);
 ;
 
 /// What `<bundle>/data` holds while Quicken is closed: Core Data metadata
@@ -155,7 +164,7 @@ test "fixture builds both shapes" {
     defer unlocked.deinit(std.testing.allocator);
     const db = try sqlite.Db.open(unlocked.data_path, .read_only);
     defer db.close();
-    try std.testing.expectEqual(@as(?i64, 15), try db.queryInt("SELECT count(*) FROM ZCASHFLOWTRANSACTIONENTRY", &.{}));
+    try std.testing.expectEqual(@as(?i64, 18), try db.queryInt("SELECT count(*) FROM ZCASHFLOWTRANSACTIONENTRY", &.{}));
 
     var stub = try TempBundle.create(std.testing.allocator, .locked_stub);
     defer stub.deinit(std.testing.allocator);

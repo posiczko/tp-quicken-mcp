@@ -125,6 +125,10 @@ pub const counted_money =
 /// income.
 pub const is_spending = "(s.ZAMOUNT < 0 OR COALESCE(cat.ZTYPE, -1) IN (1, 3))";
 
+/// Whether a split has no category: none at all, or Quicken's built-in
+/// Uncategorized. Same aliases as `counted_money`.
+pub const is_uncategorized = "(cat.Z_PK IS NULL OR (cat.ZTYPE = 0 AND cat.ZINTERNALNAME = 'Uncategorized'))";
+
 /// Runs `sql` and returns its single JSON text result. Every tool query
 /// ends in json_group_array, which yields "[]" rather than no row.
 pub fn queryJson(conn: *Connection, arena: Allocator, sql: []const u8, params: []const @import("sqlite.zig").Param) ![]const u8 {

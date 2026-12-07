@@ -1,6 +1,7 @@
 //! cash_flow: income, spending and their net per month or year. Spending is
 //! counted exactly as in spending_by_category (both use tools.counted_money),
-//! so the two tools agree; income is every other counted amount.
+//! so the two tools agree; income is every other counted amount, except
+//! money in with no category on a credit card.
 
 const std = @import("std");
 const tools = @import("../tools.zig");
@@ -9,7 +10,9 @@ pub const tool: tools.Tool = .{
     .name = "cash_flow",
     .description = "Income, spending and net per month (or per year) between two dates (inclusive), oldest first. " ++
         "`spending` is negative and matches spending_by_category for the same dates and accounts: money out, " ++
-        "minus refunds. `income` is all other money in: paychecks, interest, deposits with no category. " ++
+        "minus refunds. `income` is all other money in: paychecks, interest, deposits with no category. `uncategorized_income` " ++
+        "is the part of `income` with no category, which may be income or an unmarked transfer; say so when it " ++
+        "is large. Money in with no category on a credit card is a payment or credit, and is left out. " ++
         "`net` is income plus spending. Leaves out transfers, card payments and balance adjustments (Quicken's " ++
         "built-in Transfer and Adjustment categories), scheduled transactions and transactions excluded from " ++
         "reports. Periods with no activity have no row. Each currency gets its own row, so totals never mix " ++
@@ -33,7 +36,10 @@ const sql = "WITH RECURSIVE " ++ tools.category_tree ++ ", " ++ tools.category_a
     \\         a.ZCURRENCY AS currency, s.ZAMOUNT AS amount, t.Z_PK AS transaction_id,
     \\         
 ++ tools.is_spending ++
-    \\ AS is_spending
+    \\ AS is_spending,
+    \\         
+++ tools.is_uncategorized ++
+    \\ AS no_category
     \\  FROM ZTRANSACTION t
     \\  JOIN ZACCOUNT a ON t.ZACCOUNT = a.Z_PK
     \\  JOIN ZCASHFLOWTRANSACTIONENTRY s ON s.ZPARENT = t.Z_PK
@@ -43,12 +49,18 @@ const sql = "WITH RECURSIVE " ++ tools.category_tree ++ ", " ++ tools.category_a
     \\    AND COALESCE(t.ZPOSTEDDATE, t.ZENTEREDDATE) < ?2
     \\    AND CASE WHEN ?4 IS NOT NULL THEN a.ZNAME IN (SELECT value FROM json_each(?4))
     \\             ELSE UPPER(a.ZTYPENAME) IN (SELECT UPPER(value) FROM json_each(?3)) END
+    \\    -- Money in with no category on a credit card is a payment or a credit
+    \\    -- that was never categorized. It is not income, so it is left out.
+    \\    AND NOT (s.ZAMOUNT > 0 AND UPPER(a.ZTYPENAME) = 'CREDITCARD' AND 
+++ tools.is_uncategorized ++
+    \\)
     \\    AND 
 ++ tools.counted_money ++
     \\
     \\), totals AS (
     \\  SELECT period, currency,
     \\         ROUND(SUM(CASE WHEN is_spending THEN 0 ELSE amount END), 2) AS income,
+    \\         ROUND(SUM(CASE WHEN NOT is_spending AND no_category THEN amount ELSE 0 END), 2) AS uncategorized_income,
     \\         ROUND(SUM(CASE WHEN is_spending THEN amount ELSE 0 END), 2) AS spending,
     \\         ROUND(SUM(amount), 2) AS net,
     \\         COUNT(DISTINCT transaction_id) AS transaction_count
@@ -58,6 +70,7 @@ const sql = "WITH RECURSIVE " ++ tools.category_tree ++ ", " ++ tools.category_a
     \\  'period', period,
     \\  'currency', currency,
     \\  'income', income,
+    \\  'uncategorized_income', uncategorized_income,
     \\  'spending', spending,
     \\  'net', net,
     \\  'transaction_count', transaction_count
@@ -115,6 +128,21 @@ test "income, spending and net per month, one row per currency" {
     try expectRow(rows[2], "2024-01", "USD", 3000.0, -157.75);
     try tools.expectField(rows[2], "transaction_count", 4);
     try expectRow(rows[3], "2024-02", "USD", 0, -60.0);
+}
+
+test "income with no category is shown apart, and left out on credit cards" {
+    var t = try tools.TestRun.init(.unlocked);
+    defer t.deinit();
+    const rows = try t.rows("cash_flow", "{\"start_date\":\"2024-01-01\",\"end_date\":\"2024-03-31\"}");
+    try std.testing.expectEqual(@as(usize, 3), rows.len);
+    // The salary has a category.
+    try tools.expectField(rows[0], "uncategorized_income", 0.0);
+    // March: a 250.00 deposit in checking counts and is flagged. The 75.00
+    // and 20.00 credits on the card, one filed under Quicken's own
+    // Uncategorized and one under nothing, are not income.
+    try expectRow(rows[2], "2024-03", "USD", 250.0, 0);
+    try tools.expectField(rows[2], "uncategorized_income", 250.0);
+    try tools.expectField(rows[2], "transaction_count", 1);
 }
 
 test "spending matches spending_by_category for the same dates" {
