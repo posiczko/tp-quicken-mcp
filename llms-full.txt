@@ -5,7 +5,7 @@
 tp-quicken-mcp is a read-only MCP server for Quicken for Mac, written in Zig
 0.17.1 with SQLite linked in statically. An MCP client (Claude Code, Claude
 Desktop, ChatGPT desktop, Codex CLI) starts the binary and talks to it over
-stdin and stdout with newline-delimited JSON-RPC 2.0. Version 0.5.0.
+stdin and stdout with newline-delimited JSON-RPC 2.0. Version 0.6.0.
 
 - Reads only. The database is opened with SQLite's read-only flag.
 - No free-form SQL: each tool is one fixed query with bound parameters.
@@ -47,6 +47,20 @@ negative for money out. Unknown arguments are rejected with an error.
 - list_portfolio(account_names?): holdings per security per account with
   shares, cost basis, the latest stored price and its date, market value
   and gain. Prices are stored quotes, not live.
+- list_renaming_rules(): the rules that turn a bank's name into a payee.
+  Rows have pattern, renamed_to, original_statement_name and
+  original_quicken_name (the one the rule's type does not use is null),
+  rule_type (quicken_name when the rule matches the name Quicken shows,
+  statement_name when it matches the bank's raw name), last_used_date and
+  created_date.
+- list_quickfill_rules(payee_search?, limit?, offset?): what Quicken fills
+  in for a payee's new transactions. Returns an object: total_rows,
+  truncated, rules. truncated is true while more rules follow the page;
+  raise offset by limit to read the next one. Each rule has payee, amount
+  (null when none), last_used_date, use_for_downloaded, locked and splits
+  (category path, transfer_account, amount, memo). One payee can have
+  several rules. Rules say what Quicken would fill in, not what a
+  transaction holds.
 
 ## Counting rules
 
@@ -107,7 +121,7 @@ negative for money out. Unknown arguments are rejected with an error.
 
 ## Roadmap
 
-Done: the eight tools above, category tree rollups, totals past the row
+Done: the ten tools above, category tree rollups, totals past the row
 limit, refund netting, strict arguments, audit log, client install steps.
 
 Ideas, not promised: a snapshot to answer from while Quicken is closed,

@@ -127,6 +127,44 @@ pub const unlocked_sql =
     \\-- A transfer marked on the split, the way current Quicken files do it;
     \\-- 103 is marked by its target account.
     \\UPDATE ZCASHFLOWTRANSACTIONENTRY SET ZTRANSFER = '1004' WHERE Z_PK = 1011;
+    \\
+    \\-- Renaming rules turn the name a bank sends into a payee. As in real
+    \\-- files, a rule holds only the name its type matches and '' for the
+    \\-- other. Rule 2 has never been used, and rule 3 has a type no real file
+    \\-- has shown.
+    \\CREATE TABLE ZRENAMINGRULE (Z_PK INTEGER PRIMARY KEY, ZRULETYPE INTEGER, ZRULEPATTERN VARCHAR,
+    \\  ZTARGETPAYEENAME VARCHAR, ZORIGINALSTATEMENTNAME VARCHAR, ZORIGINALQUICKENNAME VARCHAR,
+    \\  ZRULELASTUSEDDATE TIMESTAMP, ZCREATIONTIMESTAMP TIMESTAMP);
+    \\INSERT INTO ZRENAMINGRULE VALUES
+    \\  (1, 1, 'Wholefds Mkt', 'Whole Foods', '', 'Wholefds Mkt', 728352000, 723427200),
+    \\  (2, 2, 'SQ *CAFE LUNA', 'Café Luna', 'SQ *CAFE LUNA 0042', '', NULL, 723859200),
+    \\  (3, 7, 'ZETA PARK', 'Zeta Parking', 'ZETA PARK 88', 'Zeta Park', NULL, 723859200);
+    \\
+    \\-- QuickFill rules memorise what a payee's transaction looks like. Quicken
+    \\-- stores "no amount" as 0. Whole Foods has two rules; rule 71 has two
+    \\-- splits and rule 72 is a transfer.
+    \\CREATE TABLE ZQUICKFILLRULE (Z_PK INTEGER PRIMARY KEY, ZPAYEENAME VARCHAR, ZAMOUNT DECIMAL,
+    \\  ZLASTUSEDTIMESTAMP TIMESTAMP, ZUSEFORDOWNLOADEDTRANSACTIONS INTEGER,
+    \\  ZISNOTEDITABLEBYTRANSACTIONS INTEGER);
+    \\INSERT INTO ZQUICKFILLRULE VALUES
+    \\  (70, 'Whole Foods', 0, 728438400, 1, 0),
+    \\  (71, 'Whole Foods', -100.0, 726969600, 0, 1),
+    \\  (72, 'Transfer to Savings', -500.0, 727401600, 0, 0),
+    \\  (73, 'ACME Corp', 3000.0, 726969600, 0, 0),
+    \\  (74, 'Card Services', NULL, NULL, NULL, NULL);
+    \\CREATE TABLE ZQUICKFILLRULESPLITENTRY (Z_PK INTEGER PRIMARY KEY, ZQUICKFILLRULE INTEGER,
+    \\  ZSEQUENCENUMBER INTEGER, ZCATEGORYTAG INTEGER, ZTRANSFERACCOUNT INTEGER, ZAMOUNT DECIMAL,
+    \\  ZMEMO VARCHAR);
+    \\INSERT INTO ZQUICKFILLRULESPLITENTRY VALUES
+    \\  (700, 70, 1, 11, NULL, 0, NULL),
+    \\  -- Stored out of order: the sequence number decides.
+    \\  (701, 71, 2, 12, NULL, -20.0, 'coffee beans'),
+    \\  (702, 71, 1, 20, NULL, -80.0, ''),
+    \\  (703, 72, 1, NULL, 3, -500.0, NULL),
+    \\  (704, 73, 1, 13, NULL, 3000.0, NULL),
+    \\  (705, 74, 1, NULL, NULL, 0, NULL),
+    \\  -- A split left behind by a rule that no longer exists.
+    \\  (706, NULL, 1, 11, NULL, 0, NULL);
 ;
 
 /// What `<bundle>/data` holds while Quicken is closed: Core Data metadata

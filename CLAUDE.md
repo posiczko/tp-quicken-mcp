@@ -5,10 +5,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this is
 
 `tp-quicken-mcp` is a read-only MCP server for Quicken for Mac. It is a single Zig binary
-(`tp_quicken_mcp`) that speaks JSON-RPC 2.0 over stdio, with eight tools: `list_accounts`,
+(`tp_quicken_mcp`) that speaks JSON-RPC 2.0 over stdio, with ten tools: `list_accounts`,
 `list_categories`, `query_transactions`, `search_payees`, `spending_by_category`,
-`spending_over_time`, `cash_flow` and `list_portfolio`. It has no package
-dependencies. SQLite is linked statically from Homebrew through hand-written `extern`
+`spending_over_time`, `cash_flow`, `list_portfolio`, `list_renaming_rules` and
+`list_quickfill_rules`. It has no package dependencies. SQLite is linked statically from Homebrew through hand-written `extern`
 declarations in `src/sqlite.zig`, with no headers and no translate-c. `README.md` is the
 user-facing reference, and `docs/adr/` records the design decisions (ADR 0001's amendments
 hold the rules for what counts as spending, each checked against a real file). Much of the plumbing is
@@ -69,7 +69,8 @@ Invariants:
 - `query_transactions` returns an object with `total_rows`, `truncated` and per-currency
   `totals` over every match, because a client that sums a truncated list gets a wrong
   answer. Keep any new list tool with a row limit to the same shape (`search_payees` has
-  `total_rows`, `truncated` and `payees`), and teach `audit.loggedResult` its array's name.
+  `total_rows`, `truncated` and `payees`; `list_quickfill_rules` has `rules`), and teach
+  `audit.loggedResult` its array's name.
 - Sums never mix currencies: group by `ZACCOUNT.ZCURRENCY`.
 - What counts as real money in or out is defined once, in `tools.counted_money` and
   `tools.is_spending`. Every tool that sums uses them (`spending_over_time` reuses

@@ -47,7 +47,7 @@ package dependencies.
 
 | Feature | Description |
 |---------|-------------|
-| Eight read-only tools | Accounts, categories, transactions, payees, spending by category, spending over time, cash flow and investment holdings |
+| Ten read-only tools | Accounts, categories, transactions, payees, spending by category, spending over time, cash flow, investment holdings, and the renaming and QuickFill rules |
 | Counting rules checked on a real file | Transfers, card payments, balance adjustments, scheduled reminders and report-excluded transactions are left out of spending and income; refunds are netted |
 | Category tree | Categories nest several levels deep; totals roll up to any level and filters cover a whole branch |
 | Totals that survive a row limit | List tools report how many rows matched and the sum of all of them, so a truncated list cannot be mistaken for the whole |
@@ -199,13 +199,59 @@ replace its `@TP_QUICKEN_MCP@` placeholder with the installed binary's path:
 }
 ```
 
+### Editing a client's config file by hand
+
+To write the entry yourself, use the real path to the binary. Both paths must
+be absolute; `~` is not expanded.
+
+**Claude** (Claude Code and Claude Desktop) reads JSON:
+
+```json
+{
+  "mcpServers": {
+    "quicken": {
+      "command": "/Users/you/.local/bin/tp_quicken_mcp",
+      "env": {
+        "QUICKEN_DB_PATH": "/Users/you/Documents/Your Finances.quicken"
+      }
+    }
+  }
+}
+```
+
+Where it goes:
+
+| File | Client and scope |
+|---|---|
+| `~/.claude.json` | Claude Code, every project. Add `quicken` to the top-level `mcpServers` object; the file holds other settings, so keep the rest. |
+| `.mcp.json` in a project's root | Claude Code, that project only. The file is normally committed, so leave your Quicken path out of a shared repository. |
+| `~/Library/Application Support/Claude/claude_desktop_config.json` | Claude Desktop. Restart Claude afterwards. |
+
+If the file already has an `mcpServers` object, add only the `"quicken"` entry
+to it.
+
+**ChatGPT desktop and Codex CLI** read TOML from `~/.codex/config.toml` (or
+`$CODEX_HOME/config.toml`). Append these two tables, which are what
+`install-chatgpt` writes:
+
+```toml
+[mcp_servers.quicken]
+command = "/Users/you/.local/bin/tp_quicken_mcp"
+
+[mcp_servers.quicken.env]
+QUICKEN_DB_PATH = "/Users/you/Documents/Your Finances.quicken"
+```
+
+For either client, other [environment variables](#command-line-and-environment-variables)
+go in `env` beside `QUICKEN_DB_PATH`.
+
 ## Using the server
 
 1. Open your file in Quicken. The server reads the live database, which exists
    only while Quicken has the file open.
 2. Start a new client session. A Claude Code session that was already open
    does not see a newly registered server. In Claude Code, `/mcp` shows the
-   server's status and its eight tools, and `claude mcp list` shows
+   server's status and its ten tools, and `claude mcp list` shows
    `quicken: ✔ Connected`.
 3. Ask in plain language. For example:
    - "List my accounts with their bank balances."
@@ -235,6 +281,8 @@ failing. Open the file and ask again; the server needs no restart.
 | [`spending_over_time`](#spending_over_time) | How did spending change month by month, in all or by category? | array |
 | [`cash_flow`](#cash_flow) | What came in, what went out, and what is the net, per month or year? | array |
 | [`list_portfolio`](#list_portfolio) | What do I hold, at what cost, and at what stored price? | array |
+| [`list_renaming_rules`](#list_renaming_rules) | Which bank names does Quicken rename, and to what? | array |
+| [`list_quickfill_rules`](#list_quickfill_rules) | What does Quicken fill in for this payee? | object with rows and count |
 
 Which one to reach for:
 
@@ -246,6 +294,8 @@ Which one to reach for:
 - **Individual transactions:** `query_transactions`. If a merchant filter
   finds nothing, run `search_payees` first to see how the name is spelled.
 - **Balances:** `list_accounts`. They come from the bank, never from sums.
+- **Why a payee has its name or its category:** `list_renaming_rules` for
+  the name, `list_quickfill_rules` for the category.
 
 The three spending tools and `cash_flow` share one definition of what counts,
 so for the same dates and accounts their spending figures are equal.
@@ -295,7 +345,8 @@ one was chosen.
 ## 📖 Tool reference
 
 Each tool returns JSON as its text result: an array of objects, or for
-`query_transactions` and `search_payees` an object that holds one. A failure is a result with
+`query_transactions`, `search_payees` and `list_quickfill_rules` an object that
+holds one. A failure is a result with
 `isError: true` and a message that starts with `Error:`; see
 [Error messages](#error-messages).
 
@@ -679,6 +730,125 @@ Result:
 
 </details>
 
+### `list_renaming_rules`
+
+No arguments. The result is an array with one row per renaming rule, ordered
+by `renamed_to`.
+
+A renaming rule turns the name a bank sends into the payee you want to see:
+a downloaded transaction whose bank name matches `pattern` gets the payee
+`renamed_to`.
+
+| Field | Meaning |
+|---|---|
+| `pattern` | The text the rule matches |
+| `renamed_to` | The payee name it gives the transaction |
+| `original_statement_name` | The bank's raw name the rule was made from; null on a `quicken_name` rule |
+| `original_quicken_name` | The payee name Quicken showed when the rule was made; null on a `statement_name` rule |
+| `rule_type` | Which name the rule matches: `quicken_name` or `statement_name` |
+| `last_used_date` | When the rule last renamed something; null if it never has |
+| `created_date` | When the rule was made |
+
+- **`rule_type` is inferred.** Quicken stores a number and does not document
+  it. On a real file every rule of type 1 carries only a Quicken name and
+  every rule of type 2 only a statement name, so the server reports 1 as
+  `quicken_name` (the rule matches the payee name Quicken shows) and 2 as
+  `statement_name` (it matches the raw name the bank sends). Any other number
+  is passed through as text, such as `"7"`.
+- **Rules are read, never applied.** The server does not rename anything; the
+  payee on a transaction is already the renamed one.
+
+<details>
+<summary>Example call and result (invented data; a long result is cut to its first rows)</summary>
+
+Arguments:
+
+```json
+{}
+```
+
+Result:
+
+```json
+[{"pattern": "SQ *CAFE LUNA", "renamed_to": "Café Luna",
+  "original_statement_name": "SQ *CAFE LUNA 0042", "original_quicken_name": null,
+  "rule_type": "statement_name", "last_used_date": null, "created_date": "2023-12-10"},
+ {"pattern": "Wholefds Mkt", "renamed_to": "Whole Foods",
+  "original_statement_name": null, "original_quicken_name": "Wholefds Mkt",
+  "rule_type": "quicken_name", "last_used_date": "2024-01-31", "created_date": "2023-12-05"}]
+```
+
+</details>
+
+### `list_quickfill_rules`
+
+| Argument | Type | Meaning |
+|---|---|---|
+| `payee_search` | string | Text the rule's payee name must contain, ignoring case |
+| `limit` | integer 1–500 | Maximum rows returned (default 50) |
+| `offset` | integer, 0 or more | Rules to skip before the first row (default 0) |
+
+The result is an object with `rules`, `total_rows` and `truncated`, like
+`search_payees`. Rules are ordered by payee.
+
+A file can hold more rules than one call returns. `truncated` is true while
+more rules follow the page, so to read them all, call again with `offset`
+raised by `limit` until it is false. `total_rows` is the same on every page.
+
+A QuickFill rule is what Quicken fills in when a new transaction has a payee
+it has seen before: the category, and sometimes an amount, a memo or a
+transfer.
+
+| Field | Meaning |
+|---|---|
+| `payee` | The payee the rule is for |
+| `amount` | The amount the rule fills in; null when it sets none |
+| `last_used_date` | When the rule was last used |
+| `use_for_downloaded` | Whether the rule also applies to downloaded transactions |
+| `locked` | True when Quicken will not change the rule from new transactions |
+| `splits` | What the rule fills in, in order; usually one |
+
+Each split has `category` (the full path, as in `list_categories`),
+`transfer_account` (the other account, when the rule is a transfer), `amount`
+and `memo`.
+
+- **One payee can have several rules,** so there is one row per rule and not
+  per payee.
+- **No amount is null.** Quicken stores an unset amount as 0, and the server
+  reports it as null on rules and on splits.
+- **A split with neither a category nor a transfer account** fills in nothing
+  but the payee.
+- **Rules are read, never applied.** They say what Quicken would fill in, not
+  what any transaction holds; for that, use `query_transactions`.
+
+<details>
+<summary>Example call and result (invented data; a long result is cut to its first rows)</summary>
+
+Arguments:
+
+```json
+{"payee_search": "whole"}
+```
+
+Result:
+
+```json
+{"total_rows": 2, "truncated": false,
+ "rules": [
+  {"payee": "Whole Foods", "amount": null, "last_used_date": "2024-02-01",
+   "use_for_downloaded": true, "locked": false,
+   "splits": [{"category": "Food & Dining > Groceries", "transfer_account": null,
+               "amount": null, "memo": null}]},
+  {"payee": "Whole Foods", "amount": -100.0, "last_used_date": "2024-01-15",
+   "use_for_downloaded": false, "locked": true,
+   "splits": [{"category": "Food & Dining > Groceries > Organic", "transfer_account": null,
+               "amount": -80.0, "memo": null},
+              {"category": "Food & Dining > Restaurants", "transfer_account": null,
+               "amount": -20.0, "memo": "coffee beans"}]}]}
+```
+
+</details>
+
 ## Error messages
 
 A tool failure is a normal result with `isError: true` and a text that starts
@@ -696,7 +866,7 @@ with `Error:`. Messages never include the path of your Quicken file.
 | `'…' must be a date in YYYY-MM-DD format, got '…'` | The date does not exist or is not written that way. |
 | `'end_date' is before 'start_date'` | The range is backwards. |
 | `'…' must be an integer` / `must be a number` | Not a number, out of range, or not finite (`nan`, `inf`). |
-| `'limit' must be between 1 and …` / `'level' must be between 1 and 32` | Out of the allowed range. |
+| `'limit' must be between 1 and …` / `'level' must be between 1 and 32` / `'offset' must be 0 or more` | Out of the allowed range. |
 | `'…' must be one of: …` | Not one of the allowed words, such as `period` or `type`. |
 | `<tool> failed: …` | An unexpected error. The details are on stderr. |
 
@@ -919,7 +1089,9 @@ tp-quicken-mcp/
 │   │   ├── spending_by_category.zig
 │   │   ├── spending_over_time.zig
 │   │   ├── cash_flow.zig
-│   │   └── list_portfolio.zig
+│   │   ├── list_portfolio.zig
+│   │   ├── list_renaming_rules.zig
+│   │   └── list_quickfill_rules.zig
 │   ├── quicken_db.zig         finding, opening and re-checking the file
 │   ├── sqlite.zig             hand-written SQLite binding
 │   ├── dates.zig              dates and the Core Data epoch
@@ -970,6 +1142,7 @@ Done:
 - [x] `cash_flow`; check number, reconcile status and transfer flag on rows (0.3.0)
 - [x] `spending_over_time`, `search_payees` and `list_portfolio` (0.4.0)
 - [x] Filters on reconcile status, check number and transfers (0.5.0)
+- [x] `list_renaming_rules` and `list_quickfill_rules` (0.6.0)
 - [x] MIT license
 
 Ideas, none of them promised:

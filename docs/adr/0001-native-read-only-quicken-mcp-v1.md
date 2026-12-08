@@ -384,3 +384,38 @@ version moves to 0.5.0.
   cannot disagree. Totals follow the filters, like every other filter.
 - The reconcile mapping is still inferred (see the row-fields amendment), so
   the filter carries the same caveat.
+
+## Amendment (2026-12-08): list_renaming_rules and list_quickfill_rules
+
+Two tools read Quicken's payee rules. Neither is in the reference server; the
+tables and columns were read from a real file. The version moves to 0.6.0.
+
+- **Two tools, not one.** The real file has 4 renaming rules and 845 QuickFill
+  rules. The first fits a plain array. The second needs a filter and a row
+  limit, so it returns an object with `total_rows`, `truncated` and `rules`,
+  and the audit log counts its `rules` array.
+- **`list_quickfill_rules` has an `offset`,** the first tool that does. Its
+  limit stops at 500 and the real file holds 845 rules, so without one the
+  full list could not be read. `truncated` means "more rules follow this
+  page", which is the same as before when the offset is 0.
+- **`rule_type` is named, and the naming is inferred.** `ZRULETYPE` holds 1
+  and 2 on the real file. Both rules of type 1 have a Quicken name and an
+  empty statement name, and their pattern equals the Quicken name; both rules
+  of type 2 have a statement name and an empty Quicken name. So 1 is reported
+  as `quicken_name` and 2 as `statement_name`. Four rules are thin evidence,
+  and Quicken documents neither value. Any other number is passed through as
+  text, so a wrong or missing name shows up and is not hidden.
+- **The name a rule does not use is null.** Quicken stores it as `''`; the
+  server reports null, as the other tools do for a value that is absent.
+- **An amount of 0 is reported as null.** Of 845 rules, 840 store 0 and 1
+  stores NULL, and only 4 hold an amount, so 0 means the rule sets none. The
+  same holds for splits.
+- **Splits are read from the rule down.** Six split rows on the real file
+  belong to no rule; starting from `ZQUICKFILLRULE` leaves them out. Splits
+  are ordered by `ZSEQUENCENUMBER`.
+- **A split's category is its full path,** from `tools.category_tree`, as in
+  the other tools. A transfer split has no category and names its account
+  through `ZTRANSFERACCOUNT`.
+- **One row per rule, not per payee.** 845 rules cover 827 payee names.
+- **Rules are not counted money.** Nothing is summed, so `counted_money` and
+  the currency rule do not apply.
