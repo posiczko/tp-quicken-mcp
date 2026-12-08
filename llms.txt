@@ -1,0 +1,22 @@
+# tp-quicken-mcp
+
+> A read-only Model Context Protocol (MCP) server that lets AI clients answer questions about Quicken for Mac data.
+
+## About
+
+tp-quicken-mcp is a single Zig binary that speaks MCP over stdio. It opens the
+Quicken for Mac database read-only and offers eight tools: accounts,
+categories, transactions, payees, spending by category, spending over time,
+cash flow and investment holdings. Quicken must be running with the file open.
+The server never writes to the file and makes no network requests.
+
+- Author: Pawel Osiczko
+- License: MIT
+- Platform: macOS, Quicken for Mac
+- Version: 0.5.0
+
+## Docs
+
+- [Full reference](llms-full.txt)
+- [README](README.md)
+- [Design decisions](docs/adr/0001-native-read-only-quicken-mcp-v1.md)

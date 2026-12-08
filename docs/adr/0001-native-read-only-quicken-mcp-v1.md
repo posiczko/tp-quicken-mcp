@@ -1,7 +1,7 @@
 # 1. Native, read-only Quicken for Mac MCP server in Zig (v1)
 
 - **Date:** 2026-12-07
-- **Status:** Accepted (amended 2026-12-07: reuse, JSON results, install targets; currencies, scheduled transactions, built-in categories; category tree, totals, refunds; cash flow tool; more row fields; three more reference tools)
+- **Status:** Accepted (amended 2026-12-07: reuse, JSON results, install targets; currencies, scheduled transactions, built-in categories; category tree, totals, refunds; cash flow tool; more row fields; three more reference tools; row filters)
 
 ## Context
 
@@ -365,3 +365,22 @@ out (see Design decision 8).
   - The percentage multiplies by `100.0` before dividing. Quicken's DECIMAL
     columns can hold integers, and integer division returned 0.
   - No live quotes are fetched. The server makes no network requests.
+
+## Amendment (2026-12-08): filters on the newer row fields
+
+`query_transactions` can now filter on the three fields added to its rows. The
+version moves to 0.5.0.
+
+- **`reconcile_status` is a list,** so "not yet reconciled" is
+  `["cleared","uncleared"]` without a separate negation argument. Values are
+  checked against the three names, ignoring case; an unknown one is an
+  argument error and not an empty result.
+- **`check_number` is an exact match,** unlike the other text filters, because
+  part of a check number is a different check. A number is accepted as well
+  as text, since clients send `1042` unquoted.
+- **`is_transfer` is a boolean** that keeps only transfers or leaves them out.
+  It is decided per split, as the row flag is.
+- The filter and the row field are built from the same SQL fragment, so they
+  cannot disagree. Totals follow the filters, like every other filter.
+- The reconcile mapping is still inferred (see the row-fields amendment), so
+  the filter carries the same caveat.

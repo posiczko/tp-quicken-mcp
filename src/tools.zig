@@ -179,6 +179,31 @@ pub const Args = struct {
         };
     }
 
+    /// A label such as a check number, which a client may send as a number.
+    pub fn stringOrInteger(a: *Args, name: []const u8) !?[]const u8 {
+        const v = a.get(name) orelse return null;
+        return switch (v) {
+            .string => |s| if (std.mem.trim(u8, s, " ").len == 0) null else std.mem.trim(u8, s, " "),
+            .integer => |i| try a.arena.print("{d}", .{i}),
+            else => a.fail("'{s}' must be a string", .{name}),
+        };
+    }
+
+    pub fn boolean(a: *Args, name: []const u8) !?bool {
+        const v = a.get(name) orelse return null;
+        switch (v) {
+            .bool => |b| return b,
+            .string => |s| {
+                const word = std.mem.trim(u8, s, " ");
+                if (word.len == 0) return null;
+                if (std.ascii.eqlIgnoreCase(word, "true")) return true;
+                if (std.ascii.eqlIgnoreCase(word, "false")) return false;
+            },
+            else => {},
+        }
+        return a.fail("'{s}' must be true or false", .{name});
+    }
+
     pub fn int(a: *Args, name: []const u8, default: i64) !i64 {
         const v = a.get(name) orelse return default;
         return switch (v) {
@@ -405,7 +430,7 @@ test "unknown argument names are rejected, with the valid ones listed" {
     const args = try json.parseFromSliceLeaky(json.Value, arena, "{\"payee\":\"Costco\",\"limit\":5}", .{});
     try std.testing.expectEqual(Result.failed, (try call(&conn, arena, "query_transactions", args, &out.writer)).?);
     try std.testing.expectEqualStrings("Error: unknown argument 'payee'. Valid arguments: start_date, end_date, account_types, " ++
-        "account_names, min_amount, max_amount, payee_search, category, text, limit", out.written());
+        "account_names, min_amount, max_amount, payee_search, category, text, reconcile_status, check_number, is_transfer, limit", out.written());
 
     var none: Writer.Allocating = .init(arena);
     const empty = try json.parseFromSliceLeaky(json.Value, arena, "{\"x\":1}", .{});

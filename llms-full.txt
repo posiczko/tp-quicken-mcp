@@ -1,0 +1,119 @@
+# tp-quicken-mcp: full reference
+
+## Overview
+
+tp-quicken-mcp is a read-only MCP server for Quicken for Mac, written in Zig
+0.17.1 with SQLite linked in statically. An MCP client (Claude Code, Claude
+Desktop, ChatGPT desktop, Codex CLI) starts the binary and talks to it over
+stdin and stdout with newline-delimited JSON-RPC 2.0. Version 0.5.0.
+
+- Reads only. The database is opened with SQLite's read-only flag.
+- No free-form SQL: each tool is one fixed query with bound parameters.
+- No network access.
+- Quicken must be running with the file open; otherwise tools answer
+  "the Quicken data is locked".
+- Configuration: QUICKEN_DB_PATH (a .quicken bundle or its data file), or
+  the --db argument.
+
+## Tools
+
+All tools return JSON text. Dates are YYYY-MM-DD and inclusive. Amounts are
+negative for money out. Unknown arguments are rejected with an error.
+
+- list_accounts(account_type?): accounts with type, currency, active, closed,
+  and the balance the bank last reported with its date. Balances are never
+  computed from transactions.
+- list_categories(type?): the category tree, each row with path and depth.
+  Types: expense, income, business_expense, business_income, other.
+- query_transactions(start_date?, end_date?, account_types?, account_names?,
+  min_amount?, max_amount?, payee_search?, category?, text?,
+  reconcile_status?, check_number?, is_transfer?, limit?): one row
+  per split, newest first. Returns an object: total_rows, truncated, totals
+  (per currency, over every match) and transactions. Rows carry
+  category_path, check_number, reconcile_status and is_transfer, and each of
+  those three is also a filter (check_number is an exact match). Use totals
+  for sums, never the rows.
+- search_payees(query, limit?): payees whose name contains the text, most
+  used first, with transaction_count and last_transaction_date. Returns an
+  object: total_rows, truncated, payees.
+- spending_by_category(start_date, end_date, account_types?, account_names?,
+  level?, category?): net spending per category at a depth of the tree
+  (level 1 = top-level). Rows never overlap and add up at every level.
+- spending_over_time(start_date, end_date, period?, account_types?,
+  account_names?, level?, category?): net spending per month or year;
+  with level, broken down by category.
+- cash_flow(start_date, end_date, period?, account_types?, account_names?):
+  income, uncategorized_income, spending and net per month or year.
+- list_portfolio(account_names?): holdings per security per account with
+  shares, cost basis, the latest stored price and its date, market value
+  and gain. Prices are stored quotes, not live.
+
+## Counting rules
+
+- Spending is money out minus refunds (money back on an expense category).
+- Left out of spending and income: transfers between accounts, Quicken's
+  built-in Transfer categories (such as Credit Card Payment), balance
+  adjustments, scheduled transactions, transactions excluded from reports.
+- Income is every other counted amount coming in. Money in with no category
+  is reported apart as uncategorized_income, and is left out entirely on
+  credit card accounts.
+- Default accounts for sums are checking and credit card.
+- Categories are a tree; a category's total includes everything beneath it
+  and a category filter matches the whole branch.
+- Currencies are never added together and nothing is converted.
+- The spending tools and cash_flow share one definition, so their spending
+  figures agree for the same dates and accounts.
+- Dates are read in UTC; Quicken stores each transaction at 12:00 UTC.
+
+## Limitations
+
+- macOS and Quicken for Mac only; Quicken must have the file open.
+- Quicken's schema is private and can change; some meanings (reconcile
+  status, category types) were inferred from a real file.
+- An uncategorized, unmarked card payment or transfer is counted.
+- Holdings come from tax lots: no cash, and shares times price is wrong for
+  options and bonds.
+- Text filters ignore case for ASCII letters only.
+
+## Architecture
+
+| File | Role |
+|---|---|
+| src/main.zig | stdio loop, --db and environment |
+| src/mcp.zig | JSON-RPC and MCP methods: initialize, ping, tools/list, tools/call |
+| src/tools.zig | tool registry, argument parsing, shared SQL (category_tree, counted_money, is_spending) |
+| src/tools/*.zig | one file per tool: schema, SQL, handler, tests |
+| src/quicken_db.zig | finds, opens and re-checks the Quicken file on every call |
+| src/sqlite.zig | hand-written binding to the SQLite C API |
+| src/dates.zig | dates and the Core Data epoch |
+| src/audit.zig | audit log of tool calls |
+| src/fixture.zig | invented test database |
+| tools/mcp_config.zig | edits client config files for the install steps |
+| build.zig | build, test, install-local and install-<client> steps |
+
+## Technical details
+
+- MCP protocol versions: 2025-11-25, 2025-06-18, 2025-03-26, 2024-11-05.
+- Results are built in SQL with json_group_array(json_object(...)).
+- Tool failures are results with isError true and a text starting "Error:".
+  Messages never contain the Quicken file's path.
+- Audit log: one JSON line per tool call in
+  ~/.local/state/tp-quicken-mcp/audit.log, with arguments, outcome and
+  duration, and results only as byte and row counts. Disable with
+  TP_QUICKEN_MCP_AUDIT=0.
+- Build: zig build -Doptimize=safe. Tests: zig build test --summary all.
+- Install: zig build install-local, install-claude-code,
+  install-claude-desktop, install-chatgpt.
+
+## Roadmap
+
+Done: the eight tools above, category tree rollups, totals past the row
+limit, refund netting, strict arguments, audit log, client install steps.
+
+Ideas, not promised: a snapshot to answer from while Quicken is closed,
+the other account of a transfer,
+a read-only SQL tool, budgets and scheduled bills.
+
+## License
+
+MIT (see LICENSE). Notices for ported material are in THIRD_PARTY_NOTICES.md.

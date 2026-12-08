@@ -387,6 +387,9 @@ Result:
 | `payee_search` | string | Payee contains this |
 | `category` | string | Category path contains this: that category and everything beneath it |
 | `text` | string | Payee, transaction note or split note contains this |
+| `reconcile_status` | list of strings | Only rows with one of `reconciled`, `cleared`, `uncleared`; `["cleared","uncleared"]` is everything not yet reconciled |
+| `check_number` | string | Only the transaction with exactly this check number (`104` does not match `1042`) |
+| `is_transfer` | boolean | `true` for only transfers between your own accounts, `false` to leave them out |
 | `limit` | integer 1–1000 | Maximum rows returned (default 100) |
 
 The result is an object, so that a row limit can never hide the real total:
@@ -966,12 +969,12 @@ Done:
 - [x] Category tree, totals past the row limit, refunds, strict arguments (0.2.0)
 - [x] `cash_flow`; check number, reconcile status and transfer flag on rows (0.3.0)
 - [x] `spending_over_time`, `search_payees` and `list_portfolio` (0.4.0)
+- [x] Filters on reconcile status, check number and transfers (0.5.0)
 - [x] MIT license
 
 Ideas, none of them promised:
 
 - [ ] A snapshot to answer from while Quicken is closed
-- [ ] Filters on reconcile status, check number and transfers
 - [ ] The other account of a transfer
 - [ ] A read-only SQL tool, guarded by SQLite itself and not by keyword checks
 - [ ] Budgets and scheduled bills

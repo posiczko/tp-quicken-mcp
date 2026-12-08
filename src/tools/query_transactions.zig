@@ -17,7 +17,8 @@ pub const tool: tools.Tool = .{
         "Text filters match anywhere in the field, ignoring case. `category` matches a category and everything beneath it. " ++
         "Scheduled transactions are left out, and each row carries its account's currency and its `category_path`. " ++
         "`is_transfer` is true for a move between the user's own accounts, which is neither spending nor income; " ++
-        "`reconcile_status` is reconciled, cleared or uncleared; `check_number` is null when there is none.",
+        "`reconcile_status` is reconciled, cleared or uncleared; `check_number` is null when there is none. " ++
+        "All three can be filtered on; the `check_number` filter is an exact match.",
     .input_schema =
     \\{"type":"object","properties":{
     \\"start_date":{"type":"string","description":"On or after this date, YYYY-MM-DD"},
@@ -29,11 +30,19 @@ pub const tool: tools.Tool = .{
     \\"payee_search":{"type":"string","description":"Payee name contains this"},
     \\"category":{"type":"string","description":"Category path contains this, e.g. \"Groceries\": that category and everything beneath it"},
     \\"text":{"type":"string","description":"Payee, note or split note contains this"},
+    \\"reconcile_status":{"type":"array","items":{"type":"string","enum":["reconciled","cleared","uncleared"]},"description":"Only rows with one of these statuses, e.g. [\"cleared\",\"uncleared\"] for everything not yet reconciled"},
+    \\"check_number":{"type":"string","description":"Only the transaction with exactly this check number"},
+    \\"is_transfer":{"type":"boolean","description":"true for only transfers between the user's own accounts, false to leave them out"},
     \\"limit":{"type":"integer","minimum":1,"maximum":1000,"description":"Maximum rows (default 100)"}
     \\}}
     ,
     .handler = run,
 };
+
+/// Read off a real file: only status 2 rows belong to a reconciliation, and
+/// freshly downloaded rows are 1.
+const reconcile_status = "CASE t.ZRECONCILESTATUS WHEN 2 THEN 'reconciled' WHEN 1 THEN 'cleared' ELSE 'uncleared' END";
+const is_transfer = "(t.ZTARGETACCOUNT IS NOT NULL OR t.ZSENDACCOUNT IS NOT NULL OR NULLIF(TRIM(s.ZTRANSFER), '') IS NOT NULL)";
 
 const sql = "WITH RECURSIVE " ++ tools.category_tree ++
     \\, matched AS (
@@ -45,11 +54,8 @@ const sql = "WITH RECURSIVE " ++ tools.category_tree ++
     \\    COALESCE(tree.path, cat.ZNAME) AS category_path,
     \\    s.ZAMOUNT AS amount, t.ZNOTE AS note, s.ZNOTE AS split_note,
     \\    NULLIF(TRIM(t.ZCHECKNUMBER), '') AS check_number,
-    \\    -- Read off a real file: only status 2 rows belong to a reconciliation,
-    \\    -- and freshly downloaded rows are 1.
-    \\    CASE t.ZRECONCILESTATUS WHEN 2 THEN 'reconciled' WHEN 1 THEN 'cleared' ELSE 'uncleared' END AS reconcile_status,
-    \\    (t.ZTARGETACCOUNT IS NOT NULL OR t.ZSENDACCOUNT IS NOT NULL
-    \\      OR NULLIF(TRIM(s.ZTRANSFER), '') IS NOT NULL) AS is_transfer
+    \\
+++ "    " ++ reconcile_status ++ " AS reconcile_status, " ++ is_transfer ++ " AS is_transfer\n" ++
     \\  FROM ZTRANSACTION t
     \\  JOIN ZACCOUNT a ON t.ZACCOUNT = a.Z_PK
     \\  LEFT JOIN ZUSERPAYEE p ON t.ZUSERPAYEE = p.Z_PK
@@ -72,6 +78,10 @@ const sql = "WITH RECURSIVE " ++ tools.category_tree ++
     \\    AND (?9 IS NULL OR instr(lower(p.ZNAME), lower(?9)) > 0
     \\                    OR instr(lower(t.ZNOTE), lower(?9)) > 0
     \\                    OR instr(lower(s.ZNOTE), lower(?9)) > 0)
+    \\
+++ "    AND (?11 IS NULL OR " ++ reconcile_status ++ " IN (SELECT value FROM json_each(?11)))\n" ++
+    "    AND (?13 IS NULL OR " ++ is_transfer ++ " = ?13)\n" ++
+    \\    AND (?12 IS NULL OR TRIM(t.ZCHECKNUMBER) = ?12)
     \\), page AS (
     \\  SELECT * FROM matched ORDER BY ts DESC, transaction_id DESC, split_id LIMIT ?10
     \\), totals AS (
@@ -122,7 +132,25 @@ fn run(conn: *tools.Connection, arena: std.mem.Allocator, args: *tools.Args) ![]
         text(try args.string("category")),
         text(try args.string("text")),
         .{ .int = limit },
+        text(try reconcileStatuses(arena, args)),
+        text(try args.stringOrInteger("check_number")),
+        if (try args.boolean("is_transfer")) |v| .{ .int = @intFromBool(v) } else .null,
     });
+}
+
+const ReconcileStatus = enum { reconciled, cleared, uncleared };
+
+/// The wanted statuses as a JSON array, in lower case, or null for any.
+fn reconcileStatuses(arena: std.mem.Allocator, args: *tools.Args) !?[]const u8 {
+    const given = try args.stringList("reconcile_status") orelse return null;
+    const names = try arena.alloc([]const u8, given.len);
+    for (given, names) |item, *name| {
+        const lowered = try std.ascii.allocLowerString(arena, item);
+        const status = std.meta.stringToEnum(ReconcileStatus, lowered) orelse
+            return args.fail("'reconcile_status' must be one of: reconciled, cleared, uncleared; got '{s}'", .{item});
+        name.* = @tagName(status);
+    }
+    return try std.json.Stringify.valueAlloc(arena, names, .{});
 }
 
 fn text(v: ?[]const u8) @import("../sqlite.zig").Param {
@@ -287,4 +315,52 @@ test "limit is validated" {
     const result, const message = try t.invoke("query_transactions", "{\"limit\":0}");
     try std.testing.expectEqual(tools.Result.failed, result);
     try std.testing.expectEqualStrings("Error: 'limit' must be between 1 and 1000, got 0", message);
+}
+
+test "filters by reconcile status" {
+    var t = try tools.TestRun.init(.unlocked);
+    defer t.deinit();
+    try expectIds(&.{ 100, 100 }, try ids(t, "{\"reconcile_status\":[\"reconciled\"]}"));
+    try expectIds(&.{101}, try ids(t, "{\"reconcile_status\":\"Cleared\"}"));
+    try expectIds(&.{ 101, 100, 100 }, try ids(t, "{\"reconcile_status\":[\"cleared\",\"reconciled\"]}"));
+    // Uncleared covers both a recorded 0 and no status at all.
+    const uncleared = try query(t, "{\"reconcile_status\":[\"uncleared\"]}");
+    try std.testing.expectEqual(@as(i64, 14), uncleared.get("total_rows").?.integer);
+
+    const result, const message = try t.invoke("query_transactions", "{\"reconcile_status\":[\"pending\"]}");
+    try std.testing.expectEqual(tools.Result.failed, result);
+    try std.testing.expectEqualStrings("Error: 'reconcile_status' must be one of: reconciled, cleared, uncleared; got 'pending'", message);
+}
+
+test "filters by an exact check number, given as text or as a number" {
+    var t = try tools.TestRun.init(.unlocked);
+    defer t.deinit();
+    try expectIds(&.{ 100, 100 }, try ids(t, "{\"check_number\":\"1042\"}"));
+    try expectIds(&.{ 100, 100 }, try ids(t, "{\"check_number\":1042}"));
+    // Part of a number is a different check.
+    try expectIds(&.{}, try ids(t, "{\"check_number\":\"104\"}"));
+}
+
+test "filters transfers in or out, and the totals follow" {
+    var t = try tools.TestRun.init(.unlocked);
+    defer t.deinit();
+    var transfers: std.ArrayList(i64) = .empty;
+    var others: std.ArrayList(i64) = .empty;
+    const gpa = t.arena_state.allocator();
+    for (try transactions(t, "{}")) |row| {
+        const list = if (row.object.get("is_transfer").?.bool) &transfers else &others;
+        try list.append(gpa, row.object.get("transaction_id").?.integer);
+    }
+    try std.testing.expect(std.mem.findScalar(i64, transfers.items, 103) != null);
+    try std.testing.expect(std.mem.findScalar(i64, transfers.items, 110) != null);
+    try expectIds(transfers.items, try ids(t, "{\"is_transfer\":true}"));
+    try expectIds(others.items, try ids(t, "{\"is_transfer\":false}"));
+    try expectIds(others.items, try ids(t, "{\"is_transfer\":\"false\"}"));
+
+    const only = try query(t, "{\"is_transfer\":true}");
+    try std.testing.expectEqual(@as(i64, @intCast(transfers.items.len)), only.get("total_rows").?.integer);
+
+    const result, const message = try t.invoke("query_transactions", "{\"is_transfer\":\"maybe\"}");
+    try std.testing.expectEqual(tools.Result.failed, result);
+    try std.testing.expectEqualStrings("Error: 'is_transfer' must be true or false", message);
 }

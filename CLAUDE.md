@@ -76,3 +76,6 @@ Invariants:
   `spending_by_category.spend_cte` whole), and tests hold the three tools' spending equal. Change the rule there, not in one tool.
 - The version lives in two places that must match: `build.zig.zon` and
   `mcp.server_version`.
+- `README.md` is the full reference, and `llms.txt` and `llms-full.txt` summarise it for
+  language models. A change to a tool's arguments, result or counting rules updates all
+  three. The README's tool examples are real output for the fixture; keep them true.
