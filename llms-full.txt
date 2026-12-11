@@ -35,7 +35,8 @@ negative for money out. Unknown arguments are rejected with an error.
   for sums, never the rows.
 - search_payees(query, limit?): payees whose name contains the text, most
   used first, with transaction_count and last_transaction_date. Returns an
-  object: total_rows, truncated, payees.
+  object: total_rows, truncated, payees. Payees merged away or deleted in
+  Quicken are left out.
 - spending_by_category(start_date, end_date, account_types?, account_names?,
   level?, category?): net spending per category at a depth of the tree
   (level 1 = top-level). Rows never overlap and add up at every level.
@@ -59,8 +60,8 @@ negative for money out. Unknown arguments are rejected with an error.
   raise offset by limit to read the next one. Each rule has payee, amount
   (null when none), last_used_date, use_for_downloaded, locked and splits
   (category path, transfer_account, amount, memo). One payee can have
-  several rules. Rules say what Quicken would fill in, not what a
-  transaction holds.
+  several rules. Rules deleted in Quicken are left out. Rules say what
+  Quicken would fill in, not what a transaction holds.
 
 ## Counting rules
 

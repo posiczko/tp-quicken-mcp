@@ -417,5 +417,17 @@ tables and columns were read from a real file. The version moves to 0.6.0.
   the other tools. A transfer split has no category and names its account
   through `ZTRANSFERACCOUNT`.
 - **One row per rule, not per payee.** 845 rules cover 827 payee names.
+- **Deleted QuickFill rules are left out.** Deleting a rule in Quicken keeps
+  its row, sets `ZDELETIONCOUNT` to 1 and detaches its splits. After 28
+  deletions the real file held 845 rows while Quicken's window showed 817, and
+  the 28 rows with a count of 1 were exactly the 28 with no splits. The tool
+  keeps rows whose count is 0 or NULL. `ZRENAMINGRULE` has the same column,
+  but no renaming rule had been deleted, so that tool is unchanged.
+- **`search_payees` leaves out merged and deleted payees,** by the same
+  column on `ZUSERPAYEE`. After a round of merges the real file held 49
+  payees with a raised count (1 or 2), none with a transaction, and all were
+  listed with a count of 0. A payee with a raised count that still had
+  transactions would be kept, so no transaction's payee can vanish from the
+  search; the real file has no such payee.
 - **Rules are not counted money.** Nothing is summed, so `counted_money` and
   the currency rule do not apply.

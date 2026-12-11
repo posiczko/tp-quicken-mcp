@@ -11,7 +11,8 @@ pub const tool: tools.Tool = .{
     .description = "Find payees whose name contains `query`, ignoring case, most used first. Use it to learn how a " ++
         "merchant is spelled before filtering query_transactions by `payee_search`. Returns an object: `payees` " ++
         "(at most `limit` rows, each with `payee`, `transaction_count` and `last_transaction_date`), `total_rows` " ++
-        "(how many payees matched in all) and `truncated`. Scheduled transactions are not counted.",
+        "(how many payees matched in all) and `truncated`. Scheduled transactions are not counted, and payees " ++
+        "merged away or deleted in Quicken are left out.",
     .input_schema =
     \\{"type":"object","properties":{
     \\"query":{"type":"string","description":"Text the payee name must contain"},
@@ -31,6 +32,9 @@ const sql =
     \\    AND t.Z_ENT IS NOT (SELECT Z_ENT FROM Z_PRIMARYKEY WHERE Z_NAME = 'SmartCashFlowTransaction')
     \\  WHERE instr(lower(p.ZNAME), lower(?1)) > 0
     \\  GROUP BY p.Z_PK
+    \\  -- Quicken keeps the row of a payee that was merged away or deleted and
+    \\  -- raises its deletion count. One that still had transactions would stay.
+    \\  HAVING COALESCE(p.ZDELETIONCOUNT, 0) = 0 OR COUNT(t.Z_PK) > 0
     \\), page AS (
     \\  SELECT * FROM matched ORDER BY n DESC, payee, pk LIMIT ?2
     \\)
@@ -87,6 +91,19 @@ test "most used first, and the limit never hides how many matched" {
     const none = try search(t, "{\"query\":\"zzz\"}");
     try std.testing.expectEqual(@as(usize, 0), none.get("payees").?.array.items.len);
     try std.testing.expectEqual(@as(i64, 0), none.get("total_rows").?.integer);
+}
+
+test "a payee merged away or deleted in Quicken is not listed or counted" {
+    var t = try tools.TestRun.init(.unlocked);
+    defer t.deinit();
+    const found = try search(t, "{\"query\":\"whole\"}");
+    const payees = found.get("payees").?.array.items;
+    try std.testing.expectEqual(@as(usize, 1), payees.len);
+    try tools.expectField(payees[0], "payee", "Whole Foods");
+    try std.testing.expectEqual(@as(i64, 1), found.get("total_rows").?.integer);
+    // A payee with no deletion count at all is still listed.
+    const card = try search(t, "{\"query\":\"card services\"}");
+    try std.testing.expectEqual(@as(usize, 1), card.get("payees").?.array.items.len);
 }
 
 test "query is required and limit is validated" {

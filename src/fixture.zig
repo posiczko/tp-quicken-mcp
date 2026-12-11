@@ -48,7 +48,9 @@ pub const unlocked_sql =
     \\CREATE TABLE ZUSERPAYEE (Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, ZINTERNALNAME VARCHAR, ZNAME VARCHAR);
     \\INSERT INTO ZUSERPAYEE VALUES (20, 1, NULL, 'Whole Foods'), (21, 1, NULL, 'Café Luna'),
     \\  (22, 1, NULL, 'ACME Corp'), (23, 1, NULL, 'Transfer to Savings'), (24, 1, NULL, 'Boulangerie Paul'),
-    \\  (25, 1, NULL, 'Card Services');
+    \\  (25, 1, NULL, 'Card Services'),
+    \\  -- Merged into Whole Foods in Quicken, which keeps the row.
+    \\  (26, 1, NULL, 'WHOLEFDS MKT #10234');
     \\
     \\CREATE TABLE ZTRANSACTION (Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, ZEXCLUDEFROMREPORTS INTEGER,
     \\  ZACCOUNT INTEGER, ZSENDACCOUNT INTEGER, ZTARGETACCOUNT INTEGER, ZUSERPAYEE INTEGER,
@@ -151,7 +153,8 @@ pub const unlocked_sql =
     \\  (71, 'Whole Foods', -100.0, 726969600, 0, 1),
     \\  (72, 'Transfer to Savings', -500.0, 727401600, 0, 0),
     \\  (73, 'ACME Corp', 3000.0, 726969600, 0, 0),
-    \\  (74, 'Card Services', NULL, NULL, NULL, NULL);
+    \\  (74, 'Card Services', NULL, NULL, NULL, NULL),
+    \\  (75, 'Whole Foods', 0, 728438400, 0, 0);
     \\CREATE TABLE ZQUICKFILLRULESPLITENTRY (Z_PK INTEGER PRIMARY KEY, ZQUICKFILLRULE INTEGER,
     \\  ZSEQUENCENUMBER INTEGER, ZCATEGORYTAG INTEGER, ZTRANSFERACCOUNT INTEGER, ZAMOUNT DECIMAL,
     \\  ZMEMO VARCHAR);
@@ -165,6 +168,16 @@ pub const unlocked_sql =
     \\  (705, 74, 1, NULL, NULL, 0, NULL),
     \\  -- A split left behind by a rule that no longer exists.
     \\  (706, NULL, 1, 11, NULL, 0, NULL);
+    \\-- A payee merged away or deleted keeps its row too, with a raised count.
+    \\-- Payee 25 has no count at all.
+    \\ALTER TABLE ZUSERPAYEE ADD COLUMN ZDELETIONCOUNT INTEGER;
+    \\UPDATE ZUSERPAYEE SET ZDELETIONCOUNT = 0 WHERE Z_PK BETWEEN 20 AND 24;
+    \\UPDATE ZUSERPAYEE SET ZDELETIONCOUNT = 2 WHERE Z_PK = 26;
+    \\-- Deleting a rule in Quicken keeps its row: the deletion count goes to 1
+    \\-- and its splits are detached. Rule 75 was deleted; rule 74 has no count.
+    \\ALTER TABLE ZQUICKFILLRULE ADD COLUMN ZDELETIONCOUNT INTEGER;
+    \\UPDATE ZQUICKFILLRULE SET ZDELETIONCOUNT = 0 WHERE Z_PK BETWEEN 70 AND 73;
+    \\UPDATE ZQUICKFILLRULE SET ZDELETIONCOUNT = 1 WHERE Z_PK = 75;
 ;
 
 /// What `<bundle>/data` holds while Quicken is closed: Core Data metadata

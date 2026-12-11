@@ -661,7 +661,9 @@ Result:
 The result is an object with `payees`, `total_rows` and `truncated`, like
 `query_transactions`. Each payee has `payee`, `transaction_count` and
 `last_transaction_date`, most used first. Scheduled transactions are not
-counted, so a payee used only by a reminder has a count of 0.
+counted, so a payee used only by a reminder has a count of 0. Payees you
+merged into another or deleted are left out: Quicken keeps their rows and
+marks them, and the tool lists only the ones Quicken shows.
 
 Quicken keeps one payee per spelling a bank has sent, so one merchant often
 appears under several names. Search first, then pass the common part of the
@@ -814,6 +816,9 @@ and `memo`.
 
 - **One payee can have several rules,** so there is one row per rule and not
   per payee.
+- **Deleted rules are left out.** Quicken keeps the row of a rule you delete
+  and marks it, so the file holds more rules than the Payees & Rules window
+  shows. The tool lists and counts only the ones Quicken shows.
 - **No amount is null.** Quicken stores an unset amount as 0, and the server
   reports it as null on rules and on splits.
 - **A split with neither a category nor a transfer account** fills in nothing

@@ -31,7 +31,9 @@ const sql = "WITH RECURSIVE " ++ tools.category_tree ++
     \\  SELECT r.Z_PK AS pk, r.ZPAYEENAME AS payee, r.ZAMOUNT AS amount, r.ZLASTUSEDTIMESTAMP AS last_ts,
     \\         r.ZUSEFORDOWNLOADEDTRANSACTIONS AS downloaded, r.ZISNOTEDITABLEBYTRANSACTIONS AS locked
     \\  FROM ZQUICKFILLRULE r
-    \\  WHERE ?1 IS NULL OR instr(lower(r.ZPAYEENAME), lower(?1)) > 0
+    \\  -- Quicken keeps a deleted rule's row and raises its deletion count.
+    \\  WHERE COALESCE(r.ZDELETIONCOUNT, 0) = 0
+    \\    AND (?1 IS NULL OR instr(lower(r.ZPAYEENAME), lower(?1)) > 0)
     \\), page AS (
     \\  SELECT * FROM matched ORDER BY payee COLLATE NOCASE, pk LIMIT ?2 OFFSET ?3
     \\)
@@ -149,6 +151,16 @@ test "one payee can have several rules, and a rule several splits in order" {
     try tools.expectField(splits[1], "category", "Food & Dining > Restaurants");
     try tools.expectField(splits[1], "amount", -20.0);
     try tools.expectField(splits[1], "memo", "coffee beans");
+}
+
+test "a rule deleted in Quicken is not listed or counted" {
+    var t = try tools.TestRun.init(.unlocked);
+    defer t.deinit();
+    const found = try list(t, "{\"payee_search\":\"whole\"}");
+    const rules = found.get("rules").?.array.items;
+    try std.testing.expectEqual(@as(usize, 2), rules.len);
+    try std.testing.expectEqual(@as(i64, 2), found.get("total_rows").?.integer);
+    for (rules) |rule| try std.testing.expect(splitsOf(rule).len > 0);
 }
 
 test "the limit never hides how many matched" {
