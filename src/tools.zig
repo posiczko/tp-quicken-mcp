@@ -108,6 +108,16 @@ pub const category_ancestors =
     \\)
 ;
 
+/// The WHERE condition that picks the accounts a sum counts, given the
+/// parameters that hold `account_types` and `account_names`. Names win; with
+/// neither, it is the accounts Quicken itself uses in reports and budgets,
+/// whatever their type. Expects the alias `a` (ZACCOUNT).
+pub fn countedAccounts(comptime types: []const u8, comptime names: []const u8) []const u8 {
+    return "CASE WHEN " ++ names ++ " IS NOT NULL THEN a.ZNAME IN (SELECT value FROM json_each(" ++ names ++ "))\n" ++
+        "  WHEN " ++ types ++ " IS NULL THEN COALESCE(a.ZUSEDINREPORTS, 1) <> 0\n" ++
+        "  ELSE UPPER(a.ZTYPENAME) IN (SELECT UPPER(value) FROM json_each(" ++ types ++ ")) END";
+}
+
 /// The WHERE conditions that decide whether a split is real money in or out,
 /// shared by every tool that sums so that their totals agree. Expects the
 /// aliases `t` (ZTRANSACTION), `s` (the split) and `cat` (the split's
@@ -126,11 +136,11 @@ pub const counted_money =
     \\    AND NOT (COALESCE(cat.ZTYPE, -1) = 0 AND cat.ZINTERNALNAME IN ('Transfer', 'Adjustment'))
 ;
 
-/// Whether a counted split is spending: money out, plus money back on an
-/// expense category (ZTYPE 1) or a business expense category (3), which is
-/// a refund and which Quicken's reports net. Every other counted split is
-/// income.
-pub const is_spending = "(s.ZAMOUNT < 0 OR COALESCE(cat.ZTYPE, -1) IN (1, 3))";
+/// Whether a counted split is spending. The category decides, as in Quicken's
+/// reports: on an expense category (ZTYPE 1, or 3 for a business) money back is
+/// a refund, and on an income category (2, or 4) money out lowers income. With
+/// neither, money out is spending. Every other counted split is income.
+pub const is_spending = "(COALESCE(cat.ZTYPE, -1) IN (1, 3) OR (s.ZAMOUNT < 0 AND COALESCE(cat.ZTYPE, -1) NOT IN (2, 4)))";
 
 /// Whether a split has no category: none at all, or Quicken's built-in
 /// Uncategorized. Same aliases as `counted_money`.
@@ -333,6 +343,13 @@ pub const TestRun = struct {
         t.conn.deinit();
         t.bundle.deinit(gpa);
         gpa.destroy(t);
+    }
+
+    /// Edits the fixture database, for a case it does not hold.
+    pub fn change(t: *TestRun, sql: [:0]const u8) !void {
+        const db = try @import("sqlite.zig").Db.open(t.bundle.data_path, .read_write_create);
+        defer db.close();
+        try db.exec(sql);
     }
 
     /// Calls `tool` with `arguments` (a JSON object literal) and returns the

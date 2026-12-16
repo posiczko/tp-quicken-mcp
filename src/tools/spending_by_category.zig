@@ -17,12 +17,12 @@ pub const tool: tools.Tool = .{
         "it. Counts money out (negative splits) minus refunds (money back on an expense category, also shown as " ++
         "`refunds`). Leaves out transfers, card payments and balance adjustments (Quicken's built-in Transfer and " ++
         "Adjustment categories), scheduled transactions and transactions excluded from reports. Each currency " ++
-        "gets its own row, so totals never mix currencies. Defaults to checking and credit card accounts.",
+        "gets its own row, so totals never mix currencies. Defaults to every account except those Quicken keeps as separate accounts, which its reports also leave out.",
     .input_schema =
     \\{"type":"object","properties":{
     \\"start_date":{"type":"string","description":"First day, YYYY-MM-DD"},
     \\"end_date":{"type":"string","description":"Last day, YYYY-MM-DD"},
-    \\"account_types":{"type":"array","items":{"type":"string"},"description":"Account types to include (default [\"CHECKING\",\"CREDITCARD\"])"},
+    \\"account_types":{"type":"array","items":{"type":"string"},"description":"Account types to include (default: every account except Quicken's separate accounts)"},
     \\"account_names":{"type":"array","items":{"type":"string"},"description":"Accounts to include by exact name; overrides account_types"},
     \\"level":{"type":"integer","minimum":1,"maximum":32,"description":"Depth of the category tree to group at: 1 = top-level categories (default), 2 = their subcategories, and so on"},
     \\"category":{"type":"string","description":"Only categories whose path contains this, e.g. \"Groceries\": that category and everything beneath it"}
@@ -34,12 +34,13 @@ pub const tool: tools.Tool = .{
 /// The CTEs, for use after `WITH RECURSIVE`, that end in `spend`: one row per
 /// counted spending split, grouped under its ancestor at depth `level` (?4),
 /// or under its own category when that is shallower. Parameters: ?1 start,
-/// ?2 end (exclusive), ?3 account types, ?4 level, ?5 account names,
+/// ?2 end (exclusive), ?3 account types or null, ?4 level, ?5 account names,
 /// ?6 category filter. spending_over_time sums the same rows by period.
 pub const spend_cte = tools.category_tree ++ ", " ++ tools.category_ancestors ++
     \\, spend AS (
     \\  SELECT COALESCE(node_cat.ZNAME, cat.ZNAME, '(Uncategorized)') AS category,
     \\         COALESCE(node.path, cat.ZNAME, '(Uncategorized)') AS category_path,
+    \\         cat.Z_PK AS category_pk,
     \\         a.ZCURRENCY AS currency, s.ZAMOUNT AS amount, t.Z_PK AS transaction_id,
     \\         COALESCE(t.ZPOSTEDDATE, t.ZENTEREDDATE) AS ts
     \\  FROM ZTRANSACTION t
@@ -54,8 +55,9 @@ pub const spend_cte = tools.category_tree ++ ", " ++ tools.category_ancestors ++
     \\  LEFT JOIN ZTAG node_cat ON node_cat.Z_PK = node.pk
     \\  WHERE COALESCE(t.ZPOSTEDDATE, t.ZENTEREDDATE) >= ?1
     \\    AND COALESCE(t.ZPOSTEDDATE, t.ZENTEREDDATE) < ?2
-    \\    AND CASE WHEN ?5 IS NOT NULL THEN a.ZNAME IN (SELECT value FROM json_each(?5))
-    \\             ELSE UPPER(a.ZTYPENAME) IN (SELECT UPPER(value) FROM json_each(?3)) END
+    \\    AND 
+++ tools.countedAccounts("?3", "?5") ++
+    \\
     \\    AND (?6 IS NULL OR instr(lower(COALESCE(leaf.path, cat.ZNAME)), lower(?6)) > 0)
     \\    AND 
 ++ tools.is_spending ++ "\n    AND " ++ tools.counted_money ++ "\n)";
@@ -84,14 +86,14 @@ fn run(conn: *tools.Connection, arena: std.mem.Allocator, args: *tools.Args) ![]
     if (end.startOfDay() < start.startOfDay()) return args.fail("'end_date' is before 'start_date'", .{});
     const level = try args.int("level", 1);
     if (level < 1 or level > 32) return args.fail("'level' must be between 1 and 32, got {d}", .{level});
-    const account_types = try args.jsonList("account_types") orelse "[\"CHECKING\",\"CREDITCARD\"]";
+    const account_types = try args.jsonList("account_types");
     const account_names = try args.jsonList("account_names");
     const category = try args.string("category");
 
     return tools.queryJson(conn, arena, sql, &.{
         .{ .int = start.startOfDay() },
         .{ .int = end.endOfDayExclusive() },
-        .{ .text = account_types },
+        if (account_types) |n| .{ .text = n } else .null,
         .{ .int = level },
         if (account_names) |n| .{ .text = n } else .null,
         if (category) |c| .{ .text = c } else .null,

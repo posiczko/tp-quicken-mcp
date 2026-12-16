@@ -468,3 +468,50 @@ targets in use. The version moves to 0.8.0.
 - **Left out:** income targets, rollover (`ZROLLOVERMODE` is 0 throughout the
   real file) and the accounts picked for a budget. Their join table is named
   after entity numbers that can change, and it is empty on the real file.
+
+## Amendment (2026-12-16): budgets checked against Quicken's budget window
+
+The maintainer compared 0.8.0 with Quicken's own budget window, and it was
+wrong. The rules below replace the matching points of the amendment above. They
+reproduce all 48 figures on the screen compared: targets and actuals for the
+expense total and three top-level categories, for January to May and the whole
+of 2023. The version moves to 0.8.1.
+
+- **A parent's own target stands.** It counts even when it is 0 or less than
+  the sum beneath it. The sum counts only when the parent has no target for the
+  month. "The larger of the two" matched none of the totals compared.
+- **Accounts are those used in reports** (`ZACCOUNT.ZUSEDINREPORTS`), whatever
+  their type. Two accounts left out of reports caused most of the error.
+- **Only budgeted categories count:** those with a line item, or beneath one.
+  The line counts even without a target. What is left out is returned as
+  `not_in_budget`, so that spending is not lost from sight.
+- **Money out on an income category** lowers income in Quicken, so it is not
+  spending (see the next amendment).
+- **Still inferred:** spending with no category at all is treated as Quicken's
+  Uncategorized. The months compared had none.
+- **The lesson.** The 48 comparisons made for 0.8.0 were against a second
+  calculation that shared the same wrong assumptions. A rule about what Quicken
+  shows has to be checked against Quicken.
+
+## Amendment (2026-12-16): default accounts follow Quicken's reports
+
+Every summing tool counted checking and credit card accounts by default. The
+maintainer's Category Summary report for one month showed that to be wrong: two
+accounts left out of reports were counted, which nearly tripled the spending.
+
+- **The default is now every account with `ZUSEDINREPORTS` set,** of any type.
+  With it, all 52 category lines of the report match to the cent, and so do
+  `cash_flow`'s income, spending and net. This replaces "same default accounts
+  as spending (checking and credit card)" above.
+- **The accounts left out are Quicken's "separate accounts".** Its Edit Report
+  window offers "All accounts (except separate accounts)", and the 21 accounts
+  ticked and 2 separate ones there are the ones with the column set and not.
+  Hidden and closed accounts do count.
+- **Asking still wins.** `account_types` and `account_names` include a separate
+  account.
+- **One rule for all,** in `tools.countedAccounts`.
+- **The category decides between spending and income.** Money back on an expense
+  category was already a refund. Money out on an income category now lowers
+  income in the same way (`tools.is_spending`); it used to be spending. With
+  that, the report for the whole of 2023 matches to the cent: income, spending
+  and net for each month, and 84 category figures.

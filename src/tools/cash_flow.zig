@@ -10,20 +10,20 @@ pub const tool: tools.Tool = .{
     .name = "cash_flow",
     .description = "Income, spending and net per month (or per year) between two dates (inclusive), oldest first. " ++
         "`spending` is negative and matches spending_by_category for the same dates and accounts: money out, " ++
-        "minus refunds. `income` is all other money in: paychecks, interest, deposits with no category. `uncategorized_income` " ++
+        "minus refunds. `income` is all other money in: paychecks, interest, deposits with no category, minus money out on an " ++
+        "income category. `uncategorized_income` " ++
         "is the part of `income` with no category, which may be income or an unmarked transfer; say so when it " ++
         "is large. Money in with no category on a credit card is a payment or credit, and is left out. " ++
         "`net` is income plus spending. Leaves out transfers, card payments and balance adjustments (Quicken's " ++
         "built-in Transfer and Adjustment categories), scheduled transactions and transactions excluded from " ++
         "reports. Periods with no activity have no row. Each currency gets its own row, so totals never mix " ++
-        "currencies. Defaults to checking and credit card accounts; income paid into other accounts (such as " ++
-        "savings interest) needs `account_types` or `account_names`.",
+        "currencies. Defaults to every account except those Quicken keeps as separate accounts, which its reports also leave out.",
     .input_schema =
     \\{"type":"object","properties":{
     \\"start_date":{"type":"string","description":"First day, YYYY-MM-DD"},
     \\"end_date":{"type":"string","description":"Last day, YYYY-MM-DD"},
     \\"period":{"type":"string","enum":["month","year"],"description":"Size of each row's period (default \"month\")"},
-    \\"account_types":{"type":"array","items":{"type":"string"},"description":"Account types to include (default [\"CHECKING\",\"CREDITCARD\"])"},
+    \\"account_types":{"type":"array","items":{"type":"string"},"description":"Account types to include (default: every account except Quicken's separate accounts)"},
     \\"account_names":{"type":"array","items":{"type":"string"},"description":"Accounts to include by exact name; overrides account_types"}
     \\},"required":["start_date","end_date"]}
     ,
@@ -47,8 +47,9 @@ const sql = "WITH RECURSIVE " ++ tools.category_tree ++ ", " ++ tools.category_a
     \\    AND cat.Z_ENT = (SELECT Z_ENT FROM Z_PRIMARYKEY WHERE Z_NAME = 'CategoryTag')
     \\  WHERE COALESCE(t.ZPOSTEDDATE, t.ZENTEREDDATE) >= ?1
     \\    AND COALESCE(t.ZPOSTEDDATE, t.ZENTEREDDATE) < ?2
-    \\    AND CASE WHEN ?4 IS NOT NULL THEN a.ZNAME IN (SELECT value FROM json_each(?4))
-    \\             ELSE UPPER(a.ZTYPENAME) IN (SELECT UPPER(value) FROM json_each(?3)) END
+    \\    AND 
+++ tools.countedAccounts("?3", "?4") ++
+    \\
     \\    -- Money in with no category on a credit card is a payment or a credit
     \\    -- that was never categorized. It is not income, so it is left out.
     \\    AND NOT (s.ZAMOUNT > 0 AND UPPER(a.ZTYPENAME) = 'CREDITCARD' AND 
@@ -85,13 +86,13 @@ fn run(conn: *tools.Connection, arena: std.mem.Allocator, args: *tools.Args) ![]
     const end = try args.requiredDate("end_date");
     if (end.startOfDay() < start.startOfDay()) return args.fail("'end_date' is before 'start_date'", .{});
     const period = try args.choice(Period, "period") orelse .month;
-    const account_types = try args.jsonList("account_types") orelse "[\"CHECKING\",\"CREDITCARD\"]";
+    const account_types = try args.jsonList("account_types");
     const account_names = try args.jsonList("account_names");
 
     return tools.queryJson(conn, arena, sql, &.{
         .{ .int = start.startOfDay() },
         .{ .int = end.endOfDayExclusive() },
-        .{ .text = account_types },
+        if (account_types) |n| .{ .text = n } else .null,
         if (account_names) |n| .{ .text = n } else .null,
         .{ .text = switch (period) {
             .month => "%Y-%m",
@@ -193,4 +194,44 @@ test "period and the date range are validated" {
     const r3, const m3 = try t.invoke("cash_flow", "{\"end_date\":\"2024-01-01\"}");
     try std.testing.expectEqual(tools.Result.failed, r3);
     try std.testing.expectEqualStrings("Error: 'start_date' is required (YYYY-MM-DD)", m3);
+}
+
+test "by default every summing tool counts the accounts used in reports, of any type" {
+    var t = try tools.TestRun.init(.unlocked);
+    defer t.deinit();
+    const dates = "\"start_date\":\"2024-01-01\",\"end_date\":\"2024-01-31\"";
+    const sums = [_]struct { []const u8, []const u8 }{
+        .{ "cash_flow", "spending" },
+        .{ "spending_over_time", "total_amount" },
+        .{ "spending_by_category", "total_amount" },
+    };
+    // As savings the checking account still counts; then the card is left out.
+    for ([_]struct { [:0]const u8, f64 }{
+        .{ "UPDATE ZACCOUNT SET ZTYPENAME = 'SAVINGS' WHERE Z_PK = 1", -157.75 },
+        .{ "UPDATE ZACCOUNT SET ZUSEDINREPORTS = 0 WHERE Z_PK = 2", -100.0 },
+    }) |step| {
+        try t.change(step[0]);
+        for (sums) |tool_field| {
+            var sum: f64 = 0;
+            for (try t.rows(tool_field[0], "{" ++ dates ++ "}")) |row| sum += row.object.get(tool_field[1]).?.float;
+            try std.testing.expectApproxEqAbs(step[1], sum, 0.0001);
+        }
+    }
+    // Asking for a type or an account by name still includes it.
+    const card = try t.rows("cash_flow", "{" ++ dates ++ ",\"account_types\":[\"CREDITCARD\"]}");
+    try tools.expectField(card[0], "spending", -57.75);
+}
+
+test "money out on an income category lowers income instead of being spending" {
+    var t = try tools.TestRun.init(.unlocked);
+    defer t.deinit();
+    const dates = "{\"start_date\":\"2024-01-01\",\"end_date\":\"2024-01-31\"}";
+    try t.change("UPDATE ZCASHFLOWTRANSACTIONENTRY SET ZCATEGORYTAG = 13 WHERE Z_PK = 1002");
+    const flow = try t.rows("cash_flow", dates);
+    try expectRow(flow[0], "2024-01", "USD", 2954.5, -112.25);
+    for ([_][]const u8{ "spending_by_category", "spending_over_time" }) |tool_name| {
+        var sum: f64 = 0;
+        for (try t.rows(tool_name, dates)) |row| sum += row.object.get("total_amount").?.float;
+        try std.testing.expectApproxEqAbs(@as(f64, -112.25), sum, 0.0001);
+    }
 }

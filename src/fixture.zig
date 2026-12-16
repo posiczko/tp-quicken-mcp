@@ -180,8 +180,8 @@ pub const unlocked_sql =
     \\UPDATE ZQUICKFILLRULE SET ZDELETIONCOUNT = 1 WHERE Z_PK = 75;
     \\
     \\-- Budgets: one target per line item and month (YYYYMM). Spending targets
-    \\-- are positive and income targets negative. A parent's target includes its
-    \\-- subcategories, and goes stale when only those are edited: in February
+    \\-- are positive and income targets negative. A parent's target covers its
+    \\-- subcategories and stands even when they add up to more: in February
     \\-- Food & Dining says 50 while its subcategories add up to 110.
     \\CREATE TABLE ZBUDGET (Z_PK INTEGER PRIMARY KEY, ZDELETIONCOUNT INTEGER, ZCURRENCY VARCHAR, ZNAME VARCHAR);
     \\INSERT INTO ZBUDGET VALUES (80, 0, 'USD', '2023 Budget'), (81, NULL, 'USD', '2024 Budget'),
@@ -202,6 +202,9 @@ pub const unlocked_sql =
     \\  -- Left behind: a deleted target, one on a deleted line, one with no line.
     \\  (8120, 1, 811, 202401, 9999), (8121, 0, 816, 202401, 9999), (8122, 1, NULL, 202401, 9999),
     \\  (8200, 0, 820, 202403, 9999);
+    \\-- Quicken's budget window counts the accounts that are used in reports.
+    \\ALTER TABLE ZACCOUNT ADD COLUMN ZUSEDINREPORTS INTEGER;
+    \\UPDATE ZACCOUNT SET ZUSEDINREPORTS = 1;
 ;
 
 /// What `<bundle>/data` holds while Quicken is closed: Core Data metadata

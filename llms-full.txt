@@ -5,7 +5,7 @@
 tp-quicken-mcp is a read-only MCP server for Quicken for Mac, written in Zig
 0.17.1 with SQLite linked in statically. An MCP client (Claude Code, Claude
 Desktop, ChatGPT desktop, Codex CLI) starts the binary and talks to it over
-stdin and stdout with newline-delimited JSON-RPC 2.0. Version 0.8.0.
+stdin and stdout with newline-delimited JSON-RPC 2.0. Version 0.8.1.
 
 - Reads only. The database is opened with SQLite's read-only flag.
 - No free-form SQL: each tool is one fixed query with bound parameters.
@@ -69,7 +69,9 @@ negative for money out. Unknown arguments are rejected with an error.
   for whole months (YYYY-MM). Returns an object: budget, currency,
   start_month, end_month (the months compared), total and categories. Rows
   have target, actual, remaining (negative when over budget) and
-  percent_used, most over budget first. Spending is positive here. budget is
+  percent_used, most over budget first. Spending is positive here.
+  not_in_budget is spending on categories the budget does not have; total
+  leaves it out. budget is
   null when no budget covers the months. Income targets and rollover are not
   included.
 
@@ -79,17 +81,19 @@ negative for money out. Unknown arguments are rejected with an error.
 - Left out of spending and income: transfers between accounts, Quicken's
   built-in Transfer categories (such as Credit Card Payment), balance
   adjustments, scheduled transactions, transactions excluded from reports.
-- Income is every other counted amount coming in. Money in with no category
+- Income is every other counted amount. Money out on an income category lowers
+  income and is not spending. Money in with no category
   is reported apart as uncategorized_income, and is left out entirely on
   credit card accounts.
-- Default accounts for sums are checking and credit card.
+- By default sums count every account of any type, except those Quicken keeps as
+  separate accounts (left out of its reports). Those count only when asked for.
 - Categories are a tree; a category's total includes everything beneath it
   and a category filter matches the whole branch.
 - Currencies are never added together and nothing is converted.
 - The spending tools and cash_flow share one definition, so their spending
   figures agree for the same dates and accounts.
-- A budget target on a parent category covers its whole branch. Where its
-  subcategories add up to more, their sum is used.
+- A budget target on a parent category covers its whole branch, even when it
+  is 0 or less than its subcategories add up to. Without one, their sum is used.
 - Dates are read in UTC; Quicken stores each transaction at 12:00 UTC.
 
 ## Limitations

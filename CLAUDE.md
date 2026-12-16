@@ -75,9 +75,14 @@ Invariants:
 - What counts as real money in or out is defined once, in `tools.counted_money` and
   `tools.is_spending`. Every tool that sums uses them (`spending_over_time` reuses
   `spending_by_category.spend_cte` whole), and tests hold the three tools' spending equal. Change the rule there, not in one tool.
-- Budget targets: a parent's target covers its whole branch, and the larger of it and the
-  sum beneath it counts (ADR 0001). `budget_vs_actual` reports spending as positive, unlike
-  the other tools, and its actual side is `spend_cte`.
+- Budgets follow Quicken's budget window, checked figure by figure (ADR 0001). A parent's own
+  target covers its whole branch, even at 0 or below its subcategories' sum, which counts only
+  when the parent has none. `budget_vs_actual` reports spending as positive, unlike the other
+  tools. Its actual side is `spend_cte`, only for categories with a budget line on them or
+  above; the rest is `not_in_budget`.
+- Sums default to the accounts with `ZUSEDINREPORTS` set, of any type, as Quicken's reports do.
+  The rest are what Quicken calls separate accounts.
+  `tools.countedAccounts` holds that rule for every summing tool.
 - CI's smoke test lists every tool name; add new ones in `.github/workflows/ci.yml`.
 - The version lives in two places that must match: `build.zig.zon` and
   `mcp.server_version`. `build.zig` fails the build when they differ. The README badge,

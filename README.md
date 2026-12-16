@@ -2,7 +2,7 @@
 
 # tp-quicken-mcp
 
-![Version](https://img.shields.io/badge/Version-0.8.0-1565C0?style=for-the-badge)
+![Version](https://img.shields.io/badge/Version-0.8.1-1565C0?style=for-the-badge)
 ![Zig](https://img.shields.io/badge/Zig-0.17.1-F7A41D?style=for-the-badge&logo=zig&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-linked_statically-003B57?style=for-the-badge&logo=sqlite&logoColor=white)
 ![MCP](https://img.shields.io/badge/MCP-stdio-6E56CF?style=for-the-badge)
@@ -94,6 +94,7 @@ Then open your file in Quicken, start a **new** Claude Code session and ask
 ## Contents
 
 - [Requirements](#requirements)
+- [Download a release](#download-a-release)
 - [Build and install](#build-and-install)
 - [Client configuration](#client-configuration)
 - [Using the server](#using-the-server)
@@ -128,6 +129,31 @@ Then open your file in Quicken, start a **new** Claude Code session and ask
   encrypted. The server then answers every tool call with "the Quicken data is
   locked". Open the file in Quicken and ask again. The server notices when
   Quicken opens or closes the file, so it doesn't need a restart.
+
+## Download a release
+
+[Releases](https://github.com/posiczko/tp-quicken-mcp/releases) have a built
+binary for Apple Silicon Macs, so you need neither Zig nor Homebrew. Download the
+`.tar.gz` and `SHA256SUMS` into the same folder, then run this there:
+
+```bash
+shasum -a 256 -c SHA256SUMS          # must say OK
+mkdir tp-quicken-mcp
+tar -xzf tp-quicken-mcp-*-macos-arm64.tar.gz -C tp-quicken-mcp
+mkdir -p ~/.local/bin
+cp tp-quicken-mcp/tp_quicken_mcp ~/.local/bin/
+xattr -d com.apple.quarantine ~/.local/bin/tp_quicken_mcp
+~/.local/bin/tp_quicken_mcp --version
+```
+
+The binary is not notarized by Apple, so macOS may refuse to open it. The
+`xattr` line removes the mark that macOS puts on downloaded files, which is what
+triggers the block. Run it only after the checksum says `OK`. If it answers
+`No such xattr`, the mark was not there and nothing needs doing.
+
+Then register the server with your client, as in
+[Editing a client's config file by hand](#editing-a-clients-config-file-by-hand).
+The `zig build install-…` steps need a checkout of the source.
 
 ## Build and install
 
@@ -331,8 +357,11 @@ one was chosen.
 - **Dates.** Quicken stores each transaction's date at 12:00 UTC, so the date
   the server reports is the date Quicken shows, in any time zone from UTC−12
   to UTC+11.
-- **Spending** is money out (negative splits) minus refunds, in checking and
-  credit card accounts by default. It leaves out:
+- **Accounts.** The sums count every account of any type, hidden and closed ones
+  included, except those Quicken keeps as *separate accounts*. Its reports do
+  the same ("All accounts (except separate accounts)"). A separate account
+  counts only when you ask for it with `account_types` or `account_names`.
+- **Spending** is money out (negative splits) minus refunds. It leaves out:
   - transfers between accounts;
   - card bills paid from checking (Quicken's built-in Transfer → Credit Card
     Payment category), whose purchases are already counted on the card;
@@ -343,8 +372,9 @@ one was chosen.
   own categories, or left in Uncategorized, looks like a purchase and is
   counted. Recategorize it in Quicken as Credit Card Payment to drop it from
   spending.
-- **Income** is every other counted amount coming in: paychecks, interest,
-  deposits with no category. Deposits with no category are also reported
+- **Income** is every other counted amount: paychecks, interest, deposits with
+  no category. Money out on an income category lowers income, as in Quicken's
+  reports, and is not spending. Deposits with no category are also reported
   apart as `uncategorized_income`, and on a credit card they are left out. `cash_flow` applies the same exclusions as
   spending, so a transfer in is not income, and its `spending` figure equals
   `spending_by_category` for the same dates and accounts.
@@ -524,7 +554,7 @@ Result:
 | Argument | Type | Meaning |
 |---|---|---|
 | `start_date`, `end_date` | `YYYY-MM-DD`, required | Date range, inclusive |
-| `account_types` | list of strings | Default `["CHECKING","CREDITCARD"]` |
+| `account_types` | list of strings | Accounts of these types only. Omit to count every account except separate ones. |
 | `account_names` | list of strings | Accounts by exact name; overrides `account_types` |
 | `level` | integer 1–32 | Depth of the category tree to group at. 1 (default) is top-level categories, 2 their subcategories, and so on. |
 | `category` | string | Only categories whose path contains this: that category and everything beneath it |
@@ -581,7 +611,7 @@ Result:
 |---|---|---|
 | `start_date`, `end_date` | `YYYY-MM-DD`, required | Date range, inclusive |
 | `period` | `month` or `year` | Size of each row's period (default `month`) |
-| `account_types` | list of strings | Default `["CHECKING","CREDITCARD"]` |
+| `account_types` | list of strings | Accounts of these types only. Omit to count every account except separate ones. |
 | `account_names` | list of strings | Accounts by exact name; overrides `account_types` |
 | `level` | integer 1–32 | Break each period down by category at this depth of the tree. Omit for one row per period. |
 | `category` | string | Only categories whose path contains this: that category and everything beneath it |
@@ -621,7 +651,7 @@ Result:
 |---|---|---|
 | `start_date`, `end_date` | `YYYY-MM-DD`, required | Date range, inclusive |
 | `period` | `month` or `year` | Size of each row's period (default `month`) |
-| `account_types` | list of strings | Default `["CHECKING","CREDITCARD"]` |
+| `account_types` | list of strings | Accounts of these types only. Omit to count every account except separate ones. |
 | `account_names` | list of strings | Accounts by exact name; overrides `account_types` |
 
 Each row has `period` (`2026-11`, or `2026` by year), `currency`, `income`,
@@ -632,7 +662,8 @@ period first.
   `spending_by_category`: money out minus refunds, with the same things left
   out. For the same dates and accounts the two tools give the same total.
 - **Income** is every other counted amount: money in on an income category,
-  a business income category or no category.
+  a business income category or no category, minus money out on an income
+  category.
 - **Uncategorized income.** `uncategorized_income` is the part of `income`
   that has no category (none at all, or Quicken's Uncategorized). The server
   cannot tell whether such a deposit is income or a transfer that was not
@@ -644,9 +675,9 @@ period first.
 - **Partial periods.** A range that starts or ends inside a month gives a row
   for the part of that month it covers.
 - **Quiet periods.** A period with no counted transactions has no row.
-- **Accounts.** The default leaves out savings and investment accounts, so
-  interest paid there is not in `income` unless you name those accounts. A
-  transfer into checking is never income, whichever accounts you name.
+- **Accounts.** Savings and investment accounts count by default, so interest
+  paid there is in `income`. A transfer into checking is never income,
+  whichever accounts you name.
 - **Currencies.** Each currency gets its own row.
 
 <details>
@@ -911,34 +942,39 @@ Result:
 | `budget` | string | Budget name, ignoring case. Omit to use the newest budget that covers these months. |
 | `level` | integer 1–32 | Depth of the category tree to group at. 1 (default) is top-level categories. |
 | `category` | string | Only categories whose path contains this: that category and everything beneath it |
-| `account_types` | list of strings | Accounts to count spending in; default `["CHECKING","CREDITCARD"]` |
+| `account_types` | list of strings | Accounts to count spending in. Omit to count every account except separate ones, as Quicken's budget window does. |
 | `account_names` | list of strings | Accounts by exact name; overrides `account_types` |
 
 The result is an object with `budget` (its name), `currency`, `start_month`,
-`end_month`, `total` and `categories`. Each category has `category`,
+`end_month`, `total`, `not_in_budget` and `categories`. Each category has `category`,
 `category_path`, `target`, `actual`, `remaining` and `percent_used`, most over
 budget first. `total` has `target`, `actual` and `remaining`.
 
 - **Spending is positive here,** unlike in the other tools. `remaining` is
   `target` minus `actual`, so it is negative when you are over budget.
-- **Actual spending** is counted exactly as in `spending_by_category`, refunds
-  included, in the budget's currency only. For the same months and accounts the
-  two totals are equal.
+- **The figures follow Quicken's budget window.** Targets and actuals were
+  compared with it for five months and a whole year, and agreed to the dollar.
+- **Actual spending** is counted as in `spending_by_category`, refunds included,
+  in the same accounts and in the budget's currency only. Income categories
+  are left out.
+- **Not in the budget.** Spending on a category that is not in the budget, nor
+  beneath one that is, is left out of `total` and `categories`, as in Quicken.
+  `not_in_budget` says how much there was.
 - **No budget.** When no budget covers the months, `budget` is null and
   `categories` is empty. If a budget covers only some of them, only those are
   compared, and `start_month` and `end_month` say which.
 - **Parent categories.** A target on a parent covers its whole branch. At
   deeper levels the parent keeps a row for what its subcategories do not
   account for, so rows never overlap and every level adds up to the same total.
-  Where the subcategories add up to more than the parent, their sum is used:
-  Quicken leaves the parent's target alone when you edit only those.
-- **No target.** Spending without a target is listed with a `target` of 0 and
-  a null `percent_used`.
+  The parent's own target counts even when it is 0 or less than its
+  subcategories add up to; its row then has a negative `target`. Their sum is
+  used only when the parent has no target for the month.
+- **No target.** A budgeted category without a target that month is listed with
+  a `target` of 0 and a null `percent_used`.
 - **The current month** compares a whole month's target with the spending so
   far.
-- **Not included:** income targets, rollover from month to month, and the
-  accounts chosen for the budget in Quicken. If your budget uses other accounts
-  than checking and credit cards, name them.
+- **Not included:** income targets, rollover from month to month, and accounts
+  chosen for one budget only. If yours has such a choice, name the accounts.
 
 <details>
 <summary>Example call and result (invented data; a long result is cut to its first rows)</summary>
@@ -954,6 +990,7 @@ Result:
 ```json
 {"budget": "2024 Budget", "currency": "USD", "start_month": "2024-01", "end_month": "2024-01",
  "total": {"target": 335.0, "actual": 157.75, "remaining": 177.25},
+ "not_in_budget": 0.0,
  "categories": [
   {"category": "Restaurants", "category_path": "Food & Dining > Restaurants",
    "target": 40.0, "actual": 65.5, "remaining": -25.5, "percent_used": 163.8},
@@ -1126,9 +1163,7 @@ MCP client ──stdin──▶ main.zig ──▶ mcp.zig ──▶ tools.zig �
   does not.
 - **Empty periods have no row** in `cash_flow` and `spending_over_time`.
 - **A row limit can cut a split transaction in two.** `totals` is still right.
-- **Default accounts are checking and credit card.** Spending from cash or
-  savings accounts, and income paid into savings, need `account_types` or
-  `account_names`.
+- **Quicken's separate accounts are not counted** in sums unless you name them. `query_transactions` and `search_payees` do include them.
 
 ## Troubleshooting
 

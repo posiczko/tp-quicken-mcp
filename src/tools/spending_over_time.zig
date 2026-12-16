@@ -16,13 +16,13 @@ pub const tool: tools.Tool = .{
         "`level`. Counted exactly as spending_by_category: money out minus refunds (also shown as `refunds`), " ++
         "without transfers, card payments, balance adjustments, scheduled transactions and transactions " ++
         "excluded from reports. Periods with no spending have no row. Each currency gets its own row. " ++
-        "Defaults to checking and credit card accounts. For income next to spending, use cash_flow.",
+        "Defaults to every account except those Quicken keeps as separate accounts, which its reports also leave out. For income next to spending, use cash_flow.",
     .input_schema =
     \\{"type":"object","properties":{
     \\"start_date":{"type":"string","description":"First day, YYYY-MM-DD"},
     \\"end_date":{"type":"string","description":"Last day, YYYY-MM-DD"},
     \\"period":{"type":"string","enum":["month","year"],"description":"Size of each row's period (default \"month\")"},
-    \\"account_types":{"type":"array","items":{"type":"string"},"description":"Account types to include (default [\"CHECKING\",\"CREDITCARD\"])"},
+    \\"account_types":{"type":"array","items":{"type":"string"},"description":"Account types to include (default: every account except Quicken's separate accounts)"},
     \\"account_names":{"type":"array","items":{"type":"string"},"description":"Accounts to include by exact name; overrides account_types"},
     \\"level":{"type":"integer","minimum":1,"maximum":32,"description":"Break each period down by category at this depth of the category tree (1 = top-level categories). Omit for one row per period."},
     \\"category":{"type":"string","description":"Only categories whose path contains this, e.g. \"Groceries\": that category and everything beneath it"}
@@ -71,14 +71,14 @@ fn run(conn: *tools.Connection, arena: std.mem.Allocator, args: *tools.Args) ![]
     const level = try args.int("level", 0);
     const by_category = level != 0 or (args.map != null and args.map.?.contains("level") and args.map.?.get("level").? != .null);
     if (by_category and (level < 1 or level > 32)) return args.fail("'level' must be between 1 and 32, got {d}", .{level});
-    const account_types = try args.jsonList("account_types") orelse "[\"CHECKING\",\"CREDITCARD\"]";
+    const account_types = try args.jsonList("account_types");
     const account_names = try args.jsonList("account_names");
     const category = try args.string("category");
 
     return tools.queryJson(conn, arena, if (by_category) comptime sql(true) else comptime sql(false), &.{
         .{ .int = start.startOfDay() },
         .{ .int = end.endOfDayExclusive() },
-        .{ .text = account_types },
+        if (account_types) |n| .{ .text = n } else .null,
         .{ .int = @max(level, 1) },
         if (account_names) |n| .{ .text = n } else .null,
         if (category) |c| .{ .text = c } else .null,

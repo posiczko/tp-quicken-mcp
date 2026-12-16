@@ -4,10 +4,27 @@ Notable changes to this project. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.8.1] - 2026-12-16
+
+### Fixed
+
+- `spending_by_category`, `spending_over_time`, `cash_flow` and
+  `budget_vs_actual` count by default every account except Quicken's
+  separate accounts, and so agree with its category report. They used to count
+  all checking and credit card accounts, separate ones included, and no savings
+  accounts. `account_types` and `account_names` work as before.
+- Money out on an income category lowers income, as in Quicken's reports. It used
+  to count as spending.
+- `budget_vs_actual` agrees with Quicken's budget window. In 0.8.0 its figures
+  could be far off:
+  - A parent category's own target counts even when it is 0 or less than its
+    subcategories add up to. 0.8.0 used the larger of the two.
+  - Categories that are not in the budget no longer count towards `total`.
 
 ### Added
 
+- `budget_vs_actual` returns `not_in_budget`, the spending on categories that
+  the budget does not have.
 - A GitHub Actions workflow builds and publishes a release, with a checksum,
   when a version tag is pushed.
 
