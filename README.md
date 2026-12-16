@@ -2,7 +2,7 @@
 
 # tp-quicken-mcp
 
-![Version](https://img.shields.io/badge/Version-0.10.0-1565C0?style=for-the-badge)
+![Version](https://img.shields.io/badge/Version-0.11.0-1565C0?style=for-the-badge)
 ![Zig](https://img.shields.io/badge/Zig-0.17.1-F7A41D?style=for-the-badge&logo=zig&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-linked_statically-003B57?style=for-the-badge&logo=sqlite&logoColor=white)
 ![MCP](https://img.shields.io/badge/MCP-stdio-6E56CF?style=for-the-badge)
@@ -285,6 +285,7 @@ go in `env` beside `QUICKEN_DB_PATH`.
 | Ask | Tool |
 |---|---|
 | "List my accounts with their balances." | `list_accounts` |
+| "What is my net worth?" | `list_accounts` |
 | "Which business expense categories do I have?" | `list_categories` |
 | "Show my restaurant transactions over $50 this year." | `query_transactions` |
 | "Find every transaction mentioning Costco since June." | `query_transactions` |
@@ -422,8 +423,10 @@ Each tool returns JSON as its text result: an array of objects, or for
 | `account_type` | string | Only this type, ignoring case: `CHECKING`, `SAVINGS`, `CREDITCARD`, `BROKERAGEOTHER`, `RETIREMENTIRA`, `LOAN`, `MORTGAGE`, … Quicken's own names; list all accounts to see yours. |
 
 Each row has `id`, `name`, `type`, `currency`, `active`, `closed`,
-`balance`, `institution_balance` and `balance_as_of`.
+`separate`, `balance`, `institution_balance` and `balance_as_of`.
 
+- **`separate` marks Quicken's separate accounts.** Quicken leaves them out of
+  its sidebar total and its reports, so leave them out of net worth too.
 - **`balance` is the one in Quicken's sidebar:** the account's transactions up
   to today, without scheduled ones. For an investment account it is cash plus
   holdings at their latest stored prices, and `null` when a holding has no
@@ -447,7 +450,7 @@ Result:
 
 ```json
 [{"id": 1, "name": "Everyday Checking", "type": "CHECKING", "currency": "USD",
-  "active": true, "closed": false, "balance": 2318.0,
+  "active": true, "closed": false, "separate": false, "balance": 2318.0,
   "institution_balance": 1234.56, "balance_as_of": "2024-01-31"}]
 ```
 
@@ -1355,6 +1358,7 @@ Done:
 - [x] `list_budgets` and `budget_vs_actual` (0.8.0)
 - [x] Balances as in Quicken's sidebar, and option values (0.9.0)
 - [x] Gains on sales in `cash_flow` (0.10.0)
+- [x] Separate accounts marked in `list_accounts` (0.11.0)
 - [x] MIT license
 
 Ideas, none of them promised:

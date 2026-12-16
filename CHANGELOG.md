@@ -4,6 +4,14 @@ Notable changes to this project. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.0] - 2026-12-16
+
+### Added
+
+- `list_accounts` has `separate`, true for the accounts Quicken keeps apart from
+  its totals, so that a net worth worked out from the balances can leave them
+  out as Quicken does.
+
 ## [0.10.0] - 2026-12-16
 
 ### Added

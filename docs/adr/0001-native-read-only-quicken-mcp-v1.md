@@ -606,3 +606,18 @@ report's in one year. They can be read from the file after all.
 
 This replaces "gains and losses on sales are not reported" above. The version
 moves to 0.10.0.
+
+## Amendment (2026-12-16): separate accounts in list_accounts
+
+Adding up every `balance` gave more than the total in Quicken's sidebar, which
+leaves out separate accounts.
+
+- **`separate` says which they are** (`ZUSEDINREPORTS` is 0). They stay in the
+  list: the sidebar shows them too, under their own heading.
+- **The description tells the model** to leave them out of totals and to say so.
+  The server returns no total of its own: one figure would hide currencies and
+  accounts with no known balance.
+- **Holdings-only accounts are not separate.** Quicken's total includes them,
+  though its reports do not.
+
+The version moves to 0.11.0.

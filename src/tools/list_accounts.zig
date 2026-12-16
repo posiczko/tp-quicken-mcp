@@ -13,8 +13,10 @@ pub const tool: tools.Tool = .{
         "the account's balance in Quicken today, as its sidebar shows it: use this one. For an investment account " ++
         "it is cash plus holdings at their latest stored prices, and it is null when a holding has no price. Debts " ++
         "are negative. `institution_balance` is what the bank last reported, on `balance_as_of`; it can be old, " ++
-        "leaves out an investment account's holdings, and is null for accounts not connected to a bank. Never add " ++
-        "balances in different currencies. Optionally filter by account type.",
+        "leaves out an investment account's holdings, and is null for accounts not connected to a bank. For net " ++
+        "worth or any other total, add up `balance` but leave out accounts where `separate` is true, as Quicken " ++
+        "does, and say which you left out; include them only if asked. Never add balances in different " ++
+        "currencies. Optionally filter by account type.",
     .input_schema =
     \\{"type":"object","properties":{
     \\"account_type":{"type":"string","description":"Account type, case-insensitive: CHECKING, SAVINGS, CREDITCARD, INVESTMENT, ..."}
@@ -43,6 +45,7 @@ const sql = "WITH " ++ list_portfolio.priced_cte ++
     \\  'currency', a.ZCURRENCY,
     \\  'active', json(CASE WHEN a.ZACTIVE = 1 THEN 'true' ELSE 'false' END),
     \\  'closed', json(CASE WHEN a.ZCLOSED = 1 THEN 'true' ELSE 'false' END),
+    \\  'separate', json(CASE WHEN COALESCE(a.ZUSEDINREPORTS, 1) = 0 THEN 'true' ELSE 'false' END),
     \\  'balance', CASE WHEN COALESCE(held.unpriced, 0) = 0
     \\    THEN ROUND(COALESCE(recorded.total, 0.0) + COALESCE(held.value, 0.0), 2) END,
     \\  'institution_balance', ROUND(a.ZONLINEBANKINGLEDGERBALANCEAMOUNT, 2),
@@ -126,4 +129,15 @@ test "an investment account's balance is its cash and its holdings" {
     );
     // 15 x 120 + 2 x 50 in holdings and 25.50 in cash.
     try std.testing.expectApproxEqAbs(@as(f64, 1925.5), (try balanceOf(t, "Brokerage")).float, 0.0001);
+}
+
+test "marks the accounts Quicken keeps apart from its totals" {
+    var t = try tools.TestRun.init(.unlocked);
+    defer t.deinit();
+    try t.change("UPDATE ZACCOUNT SET ZUSEDINREPORTS = 0 WHERE ZNAME = 'Old Savings'; " ++
+        "UPDATE ZACCOUNT SET ZUSEDINREPORTS = NULL WHERE ZNAME = 'Travel Card';");
+    for (try t.rows("list_accounts", "{}")) |row| {
+        const apart = std.mem.eql(u8, row.object.get("name").?.string, "Old Savings");
+        try tools.expectField(row, "separate", apart);
+    }
 }
