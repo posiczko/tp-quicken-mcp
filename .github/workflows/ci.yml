@@ -1,0 +1,82 @@
+# Format check, unit tests, an optimized build and a stdio smoke test on Apple
+# Silicon macOS, the only platform Quicken for Mac and this server target.
+# Tests use the synthetic fixture in src/fixture.zig; checks against a real
+# Quicken file stay manual (see README "Verify by hand").
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ZIG_VERSION: 0.17.1
+  # From https://ziglang.org/download/index.json (0.17.1, aarch64-macos).
+  ZIG_SHA256: 75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d
+
+jobs:
+  macos:
+    runs-on: macos-15 # Apple Silicon
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # build.zig already fails when build.zig.zon and mcp.server_version differ.
+      - name: Documented versions match build.zig.zon
+        run: |
+          version=$(sed -nE 's/^ *\.version = "([^"]+)".*/\1/p' build.zig.zon)
+          test -n "$version"
+          status=0
+          check() {
+            grep -qF -- "$2" "$1" || { echo "::error file=$1::expected \"$2\""; status=1; }
+          }
+          check README.md "badge/Version-${version}-"
+          check llms.txt "- Version: ${version}"
+          check llms-full.txt "Version ${version}."
+          exit "$status"
+
+      - name: Install Zig ${{ env.ZIG_VERSION }} (pinned, checksum-verified)
+        run: |
+          tarball="zig-aarch64-macos-${ZIG_VERSION}.tar.xz"
+          curl -fsSL -o "$RUNNER_TEMP/$tarball" "https://ziglang.org/download/${ZIG_VERSION}/${tarball}"
+          echo "${ZIG_SHA256}  $RUNNER_TEMP/$tarball" | shasum -a 256 -c -
+          tar -xJf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/zig-aarch64-macos-${ZIG_VERSION}" >> "$GITHUB_PATH"
+
+      - name: Install SQLite
+        run: brew install sqlite
+
+      - name: Toolchain versions
+        run: |
+          zig version
+          brew list --versions sqlite
+
+      - name: Format check
+        run: zig fmt --check src tools build.zig
+
+      - name: Unit tests
+        run: zig build test --summary all
+
+      - name: Optimized build
+        run: zig build -Doptimize=safe
+
+      - name: Smoke test (tools/list over stdio, no Quicken file)
+        env:
+          TP_QUICKEN_MCP_AUDIT: "0"
+        run: |
+          expected="cash_flow list_accounts list_categories list_portfolio list_quickfill_rules list_renaming_rules query_transactions search_payees spending_by_category spending_over_time"
+          actual=$(echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' \
+            | ./zig-out/bin/tp_quicken_mcp \
+            | jq -r '[.result.tools[].name] | sort | join(" ")')
+          echo "$actual"
+          test "$actual" = "$expected"
