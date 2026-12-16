@@ -4,6 +4,14 @@ Notable changes to this project. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2026-12-16
+
+### Added
+
+- `list_budgets` lists the budgets in the file and the months each one covers.
+- `budget_vs_actual` compares a budget's spending targets with actual spending,
+  by category, for any run of whole months.
+
 ## [0.7.0] - 2026-12-16
 
 ### Added

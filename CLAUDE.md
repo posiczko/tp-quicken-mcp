@@ -5,10 +5,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## What this is
 
 `tp-quicken-mcp` is a read-only MCP server for Quicken for Mac. It is a single Zig binary
-(`tp_quicken_mcp`) that speaks JSON-RPC 2.0 over stdio, with ten tools: `list_accounts`,
+(`tp_quicken_mcp`) that speaks JSON-RPC 2.0 over stdio, with twelve tools: `list_accounts`,
 `list_categories`, `query_transactions`, `search_payees`, `spending_by_category`,
-`spending_over_time`, `cash_flow`, `list_portfolio`, `list_renaming_rules` and
-`list_quickfill_rules`. It has no package dependencies. SQLite is linked statically from Homebrew through hand-written `extern`
+`spending_over_time`, `cash_flow`, `list_portfolio`, `list_renaming_rules`,
+`list_quickfill_rules`, `list_budgets` and `budget_vs_actual`. It has no package dependencies. SQLite is linked statically from Homebrew through hand-written `extern`
 declarations in `src/sqlite.zig`, with no headers and no translate-c. `README.md` is the
 user-facing reference, and `docs/adr/` records the design decisions (ADR 0001's amendments
 hold the rules for what counts as spending, each checked against a real file). Much of the plumbing is
@@ -75,6 +75,10 @@ Invariants:
 - What counts as real money in or out is defined once, in `tools.counted_money` and
   `tools.is_spending`. Every tool that sums uses them (`spending_over_time` reuses
   `spending_by_category.spend_cte` whole), and tests hold the three tools' spending equal. Change the rule there, not in one tool.
+- Budget targets: a parent's target covers its whole branch, and the larger of it and the
+  sum beneath it counts (ADR 0001). `budget_vs_actual` reports spending as positive, unlike
+  the other tools, and its actual side is `spend_cte`.
+- CI's smoke test lists every tool name; add new ones in `.github/workflows/ci.yml`.
 - The version lives in two places that must match: `build.zig.zon` and
   `mcp.server_version`. `build.zig` fails the build when they differ. The README badge,
   `llms.txt` and `llms-full.txt` repeat it; only CI (`.github/workflows/ci.yml`) checks

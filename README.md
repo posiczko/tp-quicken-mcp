@@ -2,7 +2,7 @@
 
 # tp-quicken-mcp
 
-![Version](https://img.shields.io/badge/Version-0.7.0-1565C0?style=for-the-badge)
+![Version](https://img.shields.io/badge/Version-0.8.0-1565C0?style=for-the-badge)
 ![Zig](https://img.shields.io/badge/Zig-0.17.1-F7A41D?style=for-the-badge&logo=zig&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-linked_statically-003B57?style=for-the-badge&logo=sqlite&logoColor=white)
 ![MCP](https://img.shields.io/badge/MCP-stdio-6E56CF?style=for-the-badge)
@@ -53,7 +53,7 @@ package dependencies.
 
 | Feature | Description |
 |---------|-------------|
-| Ten read-only tools | Accounts, categories, transactions, payees, spending by category, spending over time, cash flow, investment holdings, and the renaming and QuickFill rules |
+| Twelve read-only tools | Accounts, categories, transactions, payees, spending by category, spending over time, cash flow, budgets, investment holdings, and the renaming and QuickFill rules |
 | Counting rules checked on a real file | Transfers, card payments, balance adjustments, scheduled reminders and report-excluded transactions are left out of spending and income; refunds are netted |
 | Category tree | Categories nest several levels deep; totals roll up to any level and filters cover a whole branch |
 | Totals that survive a row limit | List tools report how many rows matched and the sum of all of them, so a truncated list cannot be mistaken for the whole |
@@ -251,7 +251,7 @@ go in `env` beside `QUICKEN_DB_PATH`.
    only while Quicken has the file open.
 2. Start a new client session. A Claude Code session that was already open
    does not see a newly registered server. In Claude Code, `/mcp` shows the
-   server's status and its ten tools, and `claude mcp list` shows
+   server's status and its twelve tools, and `claude mcp list` shows
    `quicken: ✔ Connected`.
 3. Ask in plain language; the client picks the tool.
 
@@ -272,6 +272,12 @@ go in `env` beside `QUICKEN_DB_PATH`.
 | "What do I hold in my brokerage account, and what is it worth?" | `list_portfolio` |
 | "Why does this payee show up as Whole Foods?" | `list_renaming_rules` |
 | "Which category does Quicken fill in for Costco?" | `list_quickfill_rules` |
+| "Which budgets do I have, and for which years?" | `list_budgets` |
+| "Am I over budget this month, and where?" | `budget_vs_actual` |
+| "How did I do against my budget last year?" | `budget_vs_actual` |
+| "How much of my grocery budget is left this month?" | `budget_vs_actual` |
+| "Which housing subcategories went over budget in the first quarter?" | `budget_vs_actual` |
+| "What did I spend money on that I had not budgeted for?" | `budget_vs_actual` |
 
 These are questions to type, not MCP prompts. The server offers tools only, so a
 client shows no prompts or slash commands for it.
@@ -293,6 +299,8 @@ failing. Open the file and ask again; the server needs no restart.
 | [`list_portfolio`](#list_portfolio) | What do I hold, at what cost, and at what stored price? | array |
 | [`list_renaming_rules`](#list_renaming_rules) | Which bank names does Quicken rename, and to what? | array |
 | [`list_quickfill_rules`](#list_quickfill_rules) | What does Quicken fill in for this payee? | object with rows and count |
+| [`list_budgets`](#list_budgets) | Which budgets are there, and for which months? | array |
+| [`budget_vs_actual`](#budget_vs_actual) | Where am I over or under budget? | object with rows and total |
 
 Which one to reach for:
 
@@ -306,6 +314,8 @@ Which one to reach for:
 - **Balances:** `list_accounts`. They come from the bank, never from sums.
 - **Why a payee has its name or its category:** `list_renaming_rules` for
   the name, `list_quickfill_rules` for the category.
+- **Budgets:** `budget_vs_actual`. If it finds none for the months you asked
+  about, `list_budgets` shows which months have one.
 
 `spending_by_category`, `spending_over_time` and `cash_flow` share one
 definition of what counts, so for the same dates and accounts their spending
@@ -354,8 +364,8 @@ one was chosen.
 ## Tool reference
 
 Each tool returns JSON as its text result: an array of objects, or for
-`query_transactions`, `search_payees` and `list_quickfill_rules` an object that
-holds one. A failure is a result with
+`query_transactions`, `search_payees`, `list_quickfill_rules` and
+`budget_vs_actual` an object that holds one. A failure is a result with
 `isError: true` and a message that starts with `Error:`; see
 [Error messages](#error-messages).
 
@@ -863,6 +873,97 @@ Result:
 
 </details>
 
+### `list_budgets`
+
+No arguments. The result is an array with one row per budget, newest first:
+`name`, `currency`, `first_month`, `last_month` and `category_count` (the
+categories with a target in any month). Deleted budgets are left out.
+
+Quicken budgets cover set months, often one calendar year. This tool shows
+which months have one.
+
+<details>
+<summary>Example call and result (invented data; a long result is cut to its first rows)</summary>
+
+Arguments:
+
+```json
+{}
+```
+
+Result:
+
+```json
+[{"name": "2024 Budget", "currency": "USD", "first_month": "2024-01",
+  "last_month": "2024-02", "category_count": 6},
+ {"name": "2023 Budget", "currency": "USD", "first_month": "2023-12",
+  "last_month": "2023-12", "category_count": 2}]
+```
+
+</details>
+
+### `budget_vs_actual`
+
+| Argument | Type | Meaning |
+|---|---|---|
+| `start_month`, `end_month` | `YYYY-MM`, required | Months to compare, inclusive; the same month twice for a single month |
+| `budget` | string | Budget name, ignoring case. Omit to use the newest budget that covers these months. |
+| `level` | integer 1–32 | Depth of the category tree to group at. 1 (default) is top-level categories. |
+| `category` | string | Only categories whose path contains this: that category and everything beneath it |
+| `account_types` | list of strings | Accounts to count spending in; default `["CHECKING","CREDITCARD"]` |
+| `account_names` | list of strings | Accounts by exact name; overrides `account_types` |
+
+The result is an object with `budget` (its name), `currency`, `start_month`,
+`end_month`, `total` and `categories`. Each category has `category`,
+`category_path`, `target`, `actual`, `remaining` and `percent_used`, most over
+budget first. `total` has `target`, `actual` and `remaining`.
+
+- **Spending is positive here,** unlike in the other tools. `remaining` is
+  `target` minus `actual`, so it is negative when you are over budget.
+- **Actual spending** is counted exactly as in `spending_by_category`, refunds
+  included, in the budget's currency only. For the same months and accounts the
+  two totals are equal.
+- **No budget.** When no budget covers the months, `budget` is null and
+  `categories` is empty. If a budget covers only some of them, only those are
+  compared, and `start_month` and `end_month` say which.
+- **Parent categories.** A target on a parent covers its whole branch. At
+  deeper levels the parent keeps a row for what its subcategories do not
+  account for, so rows never overlap and every level adds up to the same total.
+  Where the subcategories add up to more than the parent, their sum is used:
+  Quicken leaves the parent's target alone when you edit only those.
+- **No target.** Spending without a target is listed with a `target` of 0 and
+  a null `percent_used`.
+- **The current month** compares a whole month's target with the spending so
+  far.
+- **Not included:** income targets, rollover from month to month, and the
+  accounts chosen for the budget in Quicken. If your budget uses other accounts
+  than checking and credit cards, name them.
+
+<details>
+<summary>Example call and result (invented data; a long result is cut to its first rows)</summary>
+
+Arguments:
+
+```json
+{"start_month": "2024-01", "end_month": "2024-01", "level": 2}
+```
+
+Result:
+
+```json
+{"budget": "2024 Budget", "currency": "USD", "start_month": "2024-01", "end_month": "2024-01",
+ "total": {"target": 335.0, "actual": 157.75, "remaining": 177.25},
+ "categories": [
+  {"category": "Restaurants", "category_path": "Food & Dining > Restaurants",
+   "target": 40.0, "actual": 65.5, "remaining": -25.5, "percent_used": 163.8},
+  {"category": "(Uncategorized)", "category_path": "(Uncategorized)",
+   "target": 10.0, "actual": 12.25, "remaining": -2.25, "percent_used": 122.5},
+  {"category": "Consulting Costs", "category_path": "Consulting Costs",
+   "target": 25.0, "actual": 0.0, "remaining": 25.0, "percent_used": 0.0}]}
+```
+
+</details>
+
 ## Error messages
 
 A tool failure is a normal result with `isError: true` and a text that starts
@@ -1137,7 +1238,9 @@ tp-quicken-mcp/
 │   │   ├── cash_flow.zig
 │   │   ├── list_portfolio.zig
 │   │   ├── list_renaming_rules.zig
-│   │   └── list_quickfill_rules.zig
+│   │   ├── list_quickfill_rules.zig
+│   │   ├── list_budgets.zig
+│   │   └── budget_vs_actual.zig
 │   ├── quicken_db.zig         finding, opening and re-checking the file
 │   ├── sqlite.zig             hand-written SQLite binding
 │   ├── dates.zig              dates and the Core Data epoch
@@ -1160,7 +1263,8 @@ tp-quicken-mcp/
 1. Create `src/tools/<name>.zig` with a `pub const tool: tools.Tool` (name,
    description, JSON input schema, handler) and its tests.
 2. Register it in `tools.all` and in the test block at the end of
-   `src/tools.zig`, and add its name to the `tools/list` test in `src/mcp.zig`.
+   `src/tools.zig`, and add its name to the `tools/list` test in `src/mcp.zig`
+   and to the smoke test in `.github/workflows/ci.yml`.
 3. Name every argument in the input schema; anything else is rejected before
    the handler runs.
 4. If it sums money, use `tools.counted_money` and `tools.is_spending`, and
@@ -1190,6 +1294,7 @@ Done:
 - [x] Filters on reconcile status, check number and transfers (0.5.0)
 - [x] `list_renaming_rules` and `list_quickfill_rules` (0.6.0)
 - [x] `--version`; deleted rules and merged payees left out (0.7.0)
+- [x] `list_budgets` and `budget_vs_actual` (0.8.0)
 - [x] MIT license
 
 Ideas, none of them promised:
@@ -1197,7 +1302,8 @@ Ideas, none of them promised:
 - [ ] A snapshot to answer from while Quicken is closed
 - [ ] The other account of a transfer
 - [ ] A read-only SQL tool, guarded by SQLite itself and not by keyword checks
-- [ ] Budgets and scheduled bills
+- [ ] Income targets and rollover in budgets
+- [ ] Scheduled bills
 
 ## Contributing
 

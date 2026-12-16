@@ -74,7 +74,7 @@ jobs:
         env:
           TP_QUICKEN_MCP_AUDIT: "0"
         run: |
-          expected="cash_flow list_accounts list_categories list_portfolio list_quickfill_rules list_renaming_rules query_transactions search_payees spending_by_category spending_over_time"
+          expected="budget_vs_actual cash_flow list_accounts list_budgets list_categories list_portfolio list_quickfill_rules list_renaming_rules query_transactions search_payees spending_by_category spending_over_time"
           actual=$(echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' \
             | ./zig-out/bin/tp_quicken_mcp \
             | jq -r '[.result.tools[].name] | sort | join(" ")')

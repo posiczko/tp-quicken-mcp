@@ -431,3 +431,40 @@ tables and columns were read from a real file. The version moves to 0.6.0.
   search; the real file has no such payee.
 - **Rules are not counted money.** Nothing is summed, so `counted_money` and
   the currency rule do not apply.
+
+## Amendment (2026-12-16): list_budgets and budget_vs_actual
+
+Two tools read Quicken's budgets. The reference server has neither; the tables
+were read from a real file with four yearly budgets, 664 line items and 7,968
+targets in use. The version moves to 0.8.0.
+
+- **How a budget is stored.** `ZBUDGET` has line items (`ZBUDGETLINEITEM`, one
+  per category), and each has one target (`ZBUDGETTARGET`) per month, with the
+  month in `ZEFFECTIVEDATENUM` as `YYYYMM`. Expense targets are positive and
+  income targets negative. Deleted targets keep their row with a raised
+  `ZDELETIONCOUNT` and no line item.
+- **A parent's target covers its branch; this is inferred.** On the real file
+  a parent with a target equals or exceeds the sum of its subcategories in
+  about 86% of months, and is nearer to the branch's actual spending than to
+  the parent's own in 74%. Adding all targets up would count them twice.
+- **Where the subcategories add up to more, their sum counts.** Those months
+  are in a few categories, and in most of them a subcategory was edited after
+  the parent. So a branch is worth the larger of the two. Quicken's own budget
+  window was not compared.
+- **The fold.** That rule needs the deepest categories first, and SQLite
+  allows no grouping in a recursive query. `fold` visits one category at a time
+  and keeps the sums in a JSON object, so the tool is still one static query.
+- **Rows never overlap.** At deeper levels a parent's row holds only what its
+  subcategories do not account for, as in `spending_by_category`.
+- **Actual spending is `spend_cte`, unchanged,** so it equals
+  `spending_by_category`. An independent calculation matched targets and
+  actuals on the real file in 48 comparisons.
+- **Spending is positive here.** Targets are stored that way, and "target minus
+  actual" is easier to read without signs. The description says so.
+- **Months, not dates.** Targets are monthly, so part of a month cannot be
+  compared fairly.
+- **No budget is null, not zero.** A model told "target 0" would report
+  everything as over budget.
+- **Left out:** income targets, rollover (`ZROLLOVERMODE` is 0 throughout the
+  real file) and the accounts picked for a budget. Their join table is named
+  after entity numbers that can change, and it is empty on the real file.

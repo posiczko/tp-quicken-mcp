@@ -36,6 +36,21 @@ pub const Date = struct {
     pub fn endOfDayExclusive(d: Date) i64 {
         return d.startOfDay() + seconds_per_day;
     }
+
+    /// Core Data timestamp of the next month's first midnight: the exclusive
+    /// upper bound for "in or before this month".
+    pub fn endOfMonthExclusive(d: Date) i64 {
+        const next: Date = if (d.month == 12)
+            .{ .year = d.year + 1, .month = 1, .day = 1 }
+        else
+            .{ .year = d.year, .month = d.month + 1, .day = 1 };
+        return next.startOfDay();
+    }
+
+    /// The month as Quicken's budgets number it: 202401 for January 2024.
+    pub fn monthNumber(d: Date) i64 {
+        return @as(i64, d.year) * 100 + d.month;
+    }
 };
 
 /// Days since 1970-01-01 in the proleptic Gregorian calendar
@@ -69,4 +84,10 @@ test "Core Data bounds" {
     // An inclusive end date runs up to, not including, the next midnight.
     try std.testing.expectEqual(Date.parse("2024-03-01").?.startOfDay(), Date.parse("2024-02-29").?.endOfDayExclusive());
     try std.testing.expectEqual(Date.parse("2025-01-01").?.startOfDay(), Date.parse("2024-12-31").?.endOfDayExclusive());
+}
+
+test "month bounds and numbers" {
+    try std.testing.expectEqual(Date.parse("2024-03-01").?.startOfDay(), Date.parse("2024-02-01").?.endOfMonthExclusive());
+    try std.testing.expectEqual(Date.parse("2024-01-01").?.startOfDay(), Date.parse("2023-12-01").?.endOfMonthExclusive());
+    try std.testing.expectEqual(@as(i64, 202401), Date.parse("2024-01-01").?.monthNumber());
 }

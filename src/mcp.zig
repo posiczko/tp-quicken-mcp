@@ -17,7 +17,7 @@ pub const Context = struct {
 
 pub const server_name = "tp-quicken-mcp";
 /// Keep in step with `.version` in build.zig.zon; build.zig checks it.
-pub const server_version = "0.7.0";
+pub const server_version = "0.8.0";
 const instructions = "Read-only access to Quicken for Mac data. Quicken must be running with the file open.";
 
 /// Newest first. We answer with the client's version when we know it,
@@ -246,6 +246,8 @@ test "tools/list includes every tool, read-only" {
         "\"name\":\"list_portfolio\"",
         "\"name\":\"list_renaming_rules\"",
         "\"name\":\"list_quickfill_rules\"",
+        "\"name\":\"list_budgets\"",
+        "\"name\":\"budget_vs_actual\"",
         "\"inputSchema\":{\"type\":\"object\"",
         "\"readOnlyHint\":true",
     });

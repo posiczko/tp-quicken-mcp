@@ -5,16 +5,17 @@
 ## About
 
 tp-quicken-mcp is a single Zig binary that speaks MCP over stdio. It opens the
-Quicken for Mac database read-only and offers ten tools: accounts,
+Quicken for Mac database read-only and offers twelve tools: accounts,
 categories, transactions, payees, spending by category, spending over time,
-cash flow, investment holdings, renaming rules and QuickFill rules. Quicken
+cash flow, investment holdings, budgets, budget against actual spending, renaming rules
+and QuickFill rules. Quicken
 must be running with the file open.
 The server never writes to the file and makes no network requests.
 
 - Author: Pawel Osiczko
 - License: MIT
 - Platform: macOS, Quicken for Mac
-- Version: 0.7.0
+- Version: 0.8.0
 
 ## Docs
 

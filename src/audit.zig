@@ -136,7 +136,7 @@ fn loggedResult(arena: Allocator, result: []const u8) Allocator.Error!Value {
     const parsed: ?Value = std.json.parseFromSliceLeaky(Value, arena, result, .{}) catch null;
     const rows: ?Value = if (parsed) |p| switch (p) {
         .array => p,
-        .object => |obj| obj.get("transactions") orelse obj.get("payees") orelse obj.get("rules"),
+        .object => |obj| obj.get("transactions") orelse obj.get("payees") orelse obj.get("rules") orelse obj.get("categories"),
         else => null,
     } else null;
     if (rows) |r| if (r == .array) try o.put(arena, "items", .{ .integer = @intCast(r.array.items.len) });
@@ -236,6 +236,8 @@ test "the logged item count covers every result shape" {
     try std.testing.expectEqual(@as(i64, 2), payees.object.get("items").?.integer);
     const rules = try loggedResult(a, "{\"total_rows\":3,\"truncated\":false,\"rules\":[{},{},{}]}");
     try std.testing.expectEqual(@as(i64, 3), rules.object.get("items").?.integer);
+    const budget = try loggedResult(a, "{\"budget\":\"B\",\"total\":{},\"categories\":[{}]}");
+    try std.testing.expectEqual(@as(i64, 1), budget.object.get("items").?.integer);
 }
 
 test "entry: a read logs only the result's size and row count, never its content" {

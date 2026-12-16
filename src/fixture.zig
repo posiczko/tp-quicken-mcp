@@ -178,6 +178,30 @@ pub const unlocked_sql =
     \\ALTER TABLE ZQUICKFILLRULE ADD COLUMN ZDELETIONCOUNT INTEGER;
     \\UPDATE ZQUICKFILLRULE SET ZDELETIONCOUNT = 0 WHERE Z_PK BETWEEN 70 AND 73;
     \\UPDATE ZQUICKFILLRULE SET ZDELETIONCOUNT = 1 WHERE Z_PK = 75;
+    \\
+    \\-- Budgets: one target per line item and month (YYYYMM). Spending targets
+    \\-- are positive and income targets negative. A parent's target includes its
+    \\-- subcategories, and goes stale when only those are edited: in February
+    \\-- Food & Dining says 50 while its subcategories add up to 110.
+    \\CREATE TABLE ZBUDGET (Z_PK INTEGER PRIMARY KEY, ZDELETIONCOUNT INTEGER, ZCURRENCY VARCHAR, ZNAME VARCHAR);
+    \\INSERT INTO ZBUDGET VALUES (80, 0, 'USD', '2023 Budget'), (81, NULL, 'USD', '2024 Budget'),
+    \\  (82, 1, 'USD', 'Deleted Budget');
+    \\CREATE TABLE ZBUDGETLINEITEM (Z_PK INTEGER PRIMARY KEY, ZDELETIONCOUNT INTEGER, ZBUDGET INTEGER, ZCATEGORYTAG INTEGER);
+    \\INSERT INTO ZBUDGETLINEITEM VALUES
+    \\  -- 2023 has no line for Groceries, which sits between these two.
+    \\  (800, 0, 80, 10), (801, 0, 80, 20),
+    \\  (810, 0, 81, 10), (811, 0, 81, 11), (812, 0, 81, 12), (813, 0, 81, 13), (814, 0, 81, 18),
+    \\  (815, NULL, 81, 21), (816, 1, 81, 18), (820, 0, 82, 10);
+    \\CREATE TABLE ZBUDGETTARGET (Z_PK INTEGER PRIMARY KEY, ZDELETIONCOUNT INTEGER, ZLINEITEM INTEGER,
+    \\  ZEFFECTIVEDATENUM INTEGER, ZAMOUNT DECIMAL);
+    \\INSERT INTO ZBUDGETTARGET VALUES
+    \\  (8000, 0, 800, 202312, 15), (8001, 0, 801, 202312, 20),
+    \\  (8100, 0, 810, 202401, 300), (8101, 0, 811, 202401, 150), (8102, 0, 812, 202401, 40),
+    \\  (8103, 0, 813, 202401, -3000), (8104, 0, 814, 202401, 25), (8105, NULL, 815, 202401, 10),
+    \\  (8110, 0, 810, 202402, 50), (8111, 0, 811, 202402, 70), (8112, 0, 812, 202402, 40),
+    \\  -- Left behind: a deleted target, one on a deleted line, one with no line.
+    \\  (8120, 1, 811, 202401, 9999), (8121, 0, 816, 202401, 9999), (8122, 1, NULL, 202401, 9999),
+    \\  (8200, 0, 820, 202403, 9999);
 ;
 
 /// What `<bundle>/data` holds while Quicken is closed: Core Data metadata

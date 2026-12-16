@@ -36,6 +36,8 @@ pub const all = [_]Tool{
     @import("tools/list_portfolio.zig").tool,
     @import("tools/list_renaming_rules.zig").tool,
     @import("tools/list_quickfill_rules.zig").tool,
+    @import("tools/list_budgets.zig").tool,
+    @import("tools/budget_vs_actual.zig").tool,
 };
 
 /// Runs the named tool. Its JSON result, or an error message, goes to `out`;
@@ -282,6 +284,13 @@ pub const Args = struct {
         return try a.date(name) orelse a.fail("'{s}' is required (YYYY-MM-DD)", .{name});
     }
 
+    /// A required calendar month, as the date of its first day.
+    pub fn requiredMonth(a: *Args, name: []const u8) !dates.Date {
+        const s = try a.string(name) orelse return a.fail("'{s}' is required (YYYY-MM)", .{name});
+        const first = try a.arena.print("{s}-01", .{s});
+        return dates.Date.parse(first) orelse a.fail("'{s}' must be a month in YYYY-MM format, got '{s}'", .{ name, s });
+    }
+
     /// One of the enum's tag names, or null when absent.
     pub fn choice(a: *Args, comptime E: type, name: []const u8) !?E {
         const s = try a.string(name) orelse return null;
@@ -492,4 +501,6 @@ test {
     _ = @import("tools/list_portfolio.zig");
     _ = @import("tools/list_renaming_rules.zig");
     _ = @import("tools/list_quickfill_rules.zig");
+    _ = @import("tools/list_budgets.zig");
+    _ = @import("tools/budget_vs_actual.zig");
 }

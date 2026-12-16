@@ -5,7 +5,7 @@
 tp-quicken-mcp is a read-only MCP server for Quicken for Mac, written in Zig
 0.17.1 with SQLite linked in statically. An MCP client (Claude Code, Claude
 Desktop, ChatGPT desktop, Codex CLI) starts the binary and talks to it over
-stdin and stdout with newline-delimited JSON-RPC 2.0. Version 0.7.0.
+stdin and stdout with newline-delimited JSON-RPC 2.0. Version 0.8.0.
 
 - Reads only. The database is opened with SQLite's read-only flag.
 - No free-form SQL: each tool is one fixed query with bound parameters.
@@ -62,6 +62,16 @@ negative for money out. Unknown arguments are rejected with an error.
   (category path, transfer_account, amount, memo). One payee can have
   several rules. Rules deleted in Quicken are left out. Rules say what
   Quicken would fill in, not what a transaction holds.
+- list_budgets(): the budgets in the file, newest first, with currency,
+  first_month, last_month and category_count.
+- budget_vs_actual(start_month, end_month, budget?, level?, category?,
+  account_types?, account_names?): spending targets against actual spending
+  for whole months (YYYY-MM). Returns an object: budget, currency,
+  start_month, end_month (the months compared), total and categories. Rows
+  have target, actual, remaining (negative when over budget) and
+  percent_used, most over budget first. Spending is positive here. budget is
+  null when no budget covers the months. Income targets and rollover are not
+  included.
 
 ## Counting rules
 
@@ -78,6 +88,8 @@ negative for money out. Unknown arguments are rejected with an error.
 - Currencies are never added together and nothing is converted.
 - The spending tools and cash_flow share one definition, so their spending
   figures agree for the same dates and accounts.
+- A budget target on a parent category covers its whole branch. Where its
+  subcategories add up to more, their sum is used.
 - Dates are read in UTC; Quicken stores each transaction at 12:00 UTC.
 
 ## Limitations
@@ -122,12 +134,12 @@ negative for money out. Unknown arguments are rejected with an error.
 
 ## Roadmap
 
-Done: the ten tools above, category tree rollups, totals past the row
+Done: the twelve tools above, category tree rollups, totals past the row
 limit, refund netting, strict arguments, audit log, client install steps.
 
 Ideas, not promised: a snapshot to answer from while Quicken is closed,
 the other account of a transfer,
-a read-only SQL tool, budgets and scheduled bills.
+a read-only SQL tool, income targets in budgets, scheduled bills.
 
 ## License
 
