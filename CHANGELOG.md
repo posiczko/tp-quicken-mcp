@@ -4,17 +4,27 @@ Notable changes to this project. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.8.2] - 2026-12-16
+## [0.9.0] - 2026-12-16
 
 Do not use 0.8.1. This version includes its fixes, which bring spending, income
 and budget totals into line with Quicken's reports and budget window; they are
 listed under 0.8.1 in `CHANGELOG.md`.
+
+### Added
+
+- `list_accounts` has `balance`, the balance in Quicken's sidebar, for every
+  account. For investment accounts it includes holdings. `institution_balance`,
+  what the bank last reported, is unchanged.
 
 ### Fixed
 
 - Buying and selling shares is neither spending nor income. 0.8.1 began to count
   investment accounts and took every purchase for spending and every sale for
   income. Dividends and interest are still income.
+- `list_portfolio` counts the shares in an option's contracts, as Quicken does.
+  It used to count contracts, which made the market value 100 times too small
+  for a standard option and its gain wrong.
+- `list_portfolio` gives the gain on a short position. It used to be null.
 
 ## [0.8.1] - 2026-12-16
 

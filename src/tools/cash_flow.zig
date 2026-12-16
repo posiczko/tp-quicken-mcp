@@ -14,7 +14,7 @@ pub const tool: tools.Tool = .{
         "income category. `uncategorized_income` " ++
         "is the part of `income` with no category, which may be income or an unmarked transfer; say so when it " ++
         "is large. Money in with no category on a credit card is a payment or credit, and is left out. " ++
-        "`net` is income plus spending. Leaves out transfers, card payments and balance adjustments (Quicken's " ++
+        "`net` is income plus spending. Gains and losses on selling shares are not included, though Quicken's report counts them as income. Leaves out transfers, card payments and balance adjustments (Quicken's " ++
         "built-in Transfer and Adjustment categories), scheduled transactions and transactions excluded from " ++
         "reports. Periods with no activity have no row. Each currency gets its own row, so totals never mix " ++
         "currencies. Defaults to every account except those Quicken keeps as separate accounts, which its reports also leave out.",

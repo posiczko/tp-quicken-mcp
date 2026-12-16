@@ -5,7 +5,7 @@
 tp-quicken-mcp is a read-only MCP server for Quicken for Mac, written in Zig
 0.17.1 with SQLite linked in statically. An MCP client (Claude Code, Claude
 Desktop, ChatGPT desktop, Codex CLI) starts the binary and talks to it over
-stdin and stdout with newline-delimited JSON-RPC 2.0. Version 0.8.2.
+stdin and stdout with newline-delimited JSON-RPC 2.0. Version 0.9.0.
 
 - Reads only. The database is opened with SQLite's read-only flag.
 - No free-form SQL: each tool is one fixed query with bound parameters.
@@ -21,8 +21,9 @@ All tools return JSON text. Dates are YYYY-MM-DD and inclusive. Amounts are
 negative for money out. Unknown arguments are rejected with an error.
 
 - list_accounts(account_type?): accounts with type, currency, active, closed,
-  and the balance the bank last reported with its date. Balances are never
-  computed from transactions.
+  balance (in Quicken today, as its sidebar shows; cash plus holdings for an
+  investment account) and institution_balance, what the bank last reported on
+  balance_as_of, which can be old.
 - list_categories(type?): the category tree, each row with path and depth.
   Types: expense, income, business_expense, business_income, other.
 - query_transactions(start_date?, end_date?, account_types?, account_names?,
@@ -47,7 +48,8 @@ negative for money out. Unknown arguments are rejected with an error.
   income, uncategorized_income, spending and net per month or year.
 - list_portfolio(account_names?): holdings per security per account with
   shares, cost basis, the latest stored price and its date, market value
-  and gain. Prices are stored quotes, not live.
+  and gain. Prices are stored quotes, not live. Options count the shares their
+  contracts cover.
 - list_renaming_rules(): the rules that turn a bank's name into a payee.
   Rows have pattern, renamed_to, original_statement_name and
   original_quicken_name (the one the rule's type does not use is null),
@@ -104,8 +106,8 @@ negative for money out. Unknown arguments are rejected with an error.
 - Quicken's schema is private and can change; some meanings (reconcile
   status, category types) were inferred from a real file.
 - An uncategorized, unmarked card payment or transfer is counted.
-- Holdings come from tax lots: no cash, and shares times price is wrong for
-  options and bonds.
+- Holdings come from tax lots: no cash, and shares times price may be wrong
+  for bonds.
 - Text filters ignore case for ASCII letters only.
 
 ## Architecture

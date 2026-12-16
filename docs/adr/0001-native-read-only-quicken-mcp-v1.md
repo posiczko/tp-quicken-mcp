@@ -224,7 +224,7 @@ business categories so these rules stay pinned.
 ## Amendment (2026-12-07): category tree, totals that survive the limit, refunds
 
 Made after a second review that probed a real file for what the code assumed.
-The file's categories nest four levels deep, and its database uses a rollback
+Its categories nest more than two levels deep, and its database uses a rollback
 journal rather than WAL.
 
 - **Categories are a tree, not parent and child.** The ported SQL looked one
@@ -246,7 +246,7 @@ journal rather than WAL.
   `transactions` (at most `limit` rows), `total_rows`, `truncated`, and
   `totals`: the sum, row count and transaction count of every match, per
   currency. With a bare array, a client that asked for one payee's spending
-  got the first 100 rows of 258 and no sign that the rest existed, and summed
+  got the first 100 rows and no sign that more existed, and summed
   them. The object costs one changed result shape; the audit log still
   records the number of rows returned.
 - **Unknown arguments are errors.** A misspelled filter (`payee` for
@@ -266,8 +266,8 @@ Consequences: three result shapes changed in one day (`group_by` removed,
 `query_transactions` wrapped in an object, new fields on category rows), so
 the version moves to 0.2.0. Clients that named `group_by` now get an
 unknown-argument error that lists `level`. The tree query runs on every
-category-aware call; on the real file (375 categories, 26,000 transactions)
-the slowest call measured took under 100 ms.
+category-aware call; on a real file with years of history the slowest call
+measured took under 100 ms.
 
 ## Amendment (2026-12-07): a cash flow tool
 
@@ -286,8 +286,8 @@ view of spending took one `spending_by_category` call per month.
 - **Income is the remainder.** Every counted split is either spending (money
   out, or a refund on an expense category) or income, with the one exception
   below.
-- **Uncategorized money in is flagged, and dropped on credit cards.** On the
-  real file more than half of a year's income had no category. In checking it
+- **Uncategorized money in is flagged, and dropped on credit cards.** It can be
+  a large part of a year's income. In checking it
   may be income or an unmarked transfer, and the data cannot say which, so it
   stays in `income` and is also reported as `uncategorized_income`. On a
   credit card account it is a payment or a credit, never income, so
@@ -390,41 +390,41 @@ version moves to 0.5.0.
 Two tools read Quicken's payee rules. Neither is in the reference server; the
 tables and columns were read from a real file. The version moves to 0.6.0.
 
-- **Two tools, not one.** The real file has 4 renaming rules and 845 QuickFill
-  rules. The first fits a plain array. The second needs a filter and a row
+- **Two tools, not one.** A file can have a handful of renaming rules and
+  hundreds of QuickFill rules. The first fits a plain array. The second needs a filter and a row
   limit, so it returns an object with `total_rows`, `truncated` and `rules`,
   and the audit log counts its `rules` array.
 - **`list_quickfill_rules` has an `offset`,** the first tool that does. Its
-  limit stops at 500 and the real file holds 845 rules, so without one the
-  full list could not be read. `truncated` means "more rules follow this
+  limit stops at 500 and a file can hold more rules than that, so without one
+  the full list could not be read. `truncated` means "more rules follow this
   page", which is the same as before when the offset is 0.
 - **`rule_type` is named, and the naming is inferred.** `ZRULETYPE` holds 1
-  and 2 on the real file. Both rules of type 1 have a Quicken name and an
-  empty statement name, and their pattern equals the Quicken name; both rules
-  of type 2 have a statement name and an empty Quicken name. So 1 is reported
-  as `quicken_name` and 2 as `statement_name`. Four rules are thin evidence,
+  and 2 on the real file. Every rule of type 1 has a Quicken name and an
+  empty statement name, and their pattern equals the Quicken name; every rule
+  of type 2 has a statement name and an empty Quicken name. So 1 is reported
+  as `quicken_name` and 2 as `statement_name`. A few rules are thin evidence,
   and Quicken documents neither value. Any other number is passed through as
   text, so a wrong or missing name shows up and is not hidden.
 - **The name a rule does not use is null.** Quicken stores it as `''`; the
   server reports null, as the other tools do for a value that is absent.
-- **An amount of 0 is reported as null.** Of 845 rules, 840 store 0 and 1
-  stores NULL, and only 4 hold an amount, so 0 means the rule sets none. The
+- **An amount of 0 is reported as null.** Nearly every rule stores 0 and very
+  few hold an amount, so 0 means the rule sets none. The
   same holds for splits.
-- **Splits are read from the rule down.** Six split rows on the real file
+- **Splits are read from the rule down.** Some split rows on the real file
   belong to no rule; starting from `ZQUICKFILLRULE` leaves them out. Splits
   are ordered by `ZSEQUENCENUMBER`.
 - **A split's category is its full path,** from `tools.category_tree`, as in
   the other tools. A transfer split has no category and names its account
   through `ZTRANSFERACCOUNT`.
-- **One row per rule, not per payee.** 845 rules cover 827 payee names.
+- **One row per rule, not per payee.** Several rules can share a payee name.
 - **Deleted QuickFill rules are left out.** Deleting a rule in Quicken keeps
-  its row, sets `ZDELETIONCOUNT` to 1 and detaches its splits. After 28
-  deletions the real file held 845 rows while Quicken's window showed 817, and
-  the 28 rows with a count of 1 were exactly the 28 with no splits. The tool
+  its row, sets `ZDELETIONCOUNT` to 1 and detaches its splits. After some
+  deletions the real file held more rows than Quicken's window showed, and the
+  rows with a count of 1 were exactly the extra ones, all with no splits. The tool
   keeps rows whose count is 0 or NULL. `ZRENAMINGRULE` has the same column,
   but no renaming rule had been deleted, so that tool is unchanged.
 - **`search_payees` leaves out merged and deleted payees,** by the same
-  column on `ZUSERPAYEE`. After a round of merges the real file held 49
+  column on `ZUSERPAYEE`. After a round of merges the real file held
   payees with a raised count (1 or 2), none with a transaction, and all were
   listed with a count of 0. A payee with a raised count that still had
   transactions would be kept, so no transaction's payee can vanish from the
@@ -435,8 +435,7 @@ tables and columns were read from a real file. The version moves to 0.6.0.
 ## Amendment (2026-12-16): list_budgets and budget_vs_actual
 
 Two tools read Quicken's budgets. The reference server has neither; the tables
-were read from a real file with four yearly budgets, 664 line items and 7,968
-targets in use. The version moves to 0.8.0.
+were read from a real file with several yearly budgets. The version moves to 0.8.0.
 
 - **How a budget is stored.** `ZBUDGET` has line items (`ZBUDGETLINEITEM`, one
   per category), and each has one target (`ZBUDGETTARGET`) per month, with the
@@ -445,8 +444,8 @@ targets in use. The version moves to 0.8.0.
   `ZDELETIONCOUNT` and no line item.
 - **A parent's target covers its branch; this is inferred.** On the real file
   a parent with a target equals or exceeds the sum of its subcategories in
-  about 86% of months, and is nearer to the branch's actual spending than to
-  the parent's own in 74%. Adding all targets up would count them twice.
+  most months, and is usually nearer to the branch's actual spending than to
+  the parent's own. Adding all targets up would count them twice.
 - **Where the subcategories add up to more, their sum counts.** Those months
   are in a few categories, and in most of them a subcategory was edited after
   the parent. So a branch is worth the larger of the two. Quicken's own budget
@@ -481,7 +480,7 @@ of 2023. The version moves to 0.8.1.
   the sum beneath it. The sum counts only when the parent has no target for the
   month. "The larger of the two" matched none of the totals compared.
 - **Accounts are those used in reports** (`ZACCOUNT.ZUSEDINREPORTS`), whatever
-  their type. Two accounts left out of reports caused most of the error.
+  their type. Counting accounts left out of reports caused most of the error.
 - **Only budgeted categories count:** those with a line item, or beneath one.
   The line counts even without a target. What is left out is returned as
   `not_in_budget`, so that spending is not lost from sight.
@@ -496,16 +495,16 @@ of 2023. The version moves to 0.8.1.
 ## Amendment (2026-12-16): default accounts follow Quicken's reports
 
 Every summing tool counted checking and credit card accounts by default. The
-maintainer's Category Summary report for one month showed that to be wrong: two
-accounts left out of reports were counted, which nearly tripled the spending.
+maintainer's Category Summary report for one month showed that to be wrong:
+accounts left out of reports were counted, which overstated the spending.
 
 - **The default is now every account with `ZUSEDINREPORTS` set,** of any type.
   With it, all 52 category lines of the report match to the cent, and so do
   `cash_flow`'s income, spending and net. This replaces "same default accounts
   as spending (checking and credit card)" above.
 - **The accounts left out are Quicken's "separate accounts".** Its Edit Report
-  window offers "All accounts (except separate accounts)", and the 21 accounts
-  ticked and 2 separate ones there are the ones with the column set and not.
+  window offers "All accounts (except separate accounts)", and the accounts
+  ticked there are exactly the ones with the column set.
   Hidden and closed accounts do count.
 - **Asking still wins.** `account_types` and `account_names` include a separate
   account.
@@ -521,13 +520,48 @@ accounts left out of reports were counted, which nearly tripled the spending.
 Counting every account brought in investment accounts, where Quicken files each
 trade under a built-in category such as Buy, Sell or Short Sell. 0.8.1 counted
 those as spending and income. The year used to check it had no trades; a
-comparison with another year's budget showed it. The version moves to 0.8.2.
+comparison with another year's budget showed it. The fix is in 0.9.0.
 
 - **Category type 0 is neither income nor expense.** It holds Transfer,
   Adjustment, the share movements under Investments, and Uncategorized. Only
   Uncategorized counts (`tools.counted_money`).
 - **Dividends and interest are income** (type 2) and still count.
 - **Gains and losses on sales are not reported.** Quicken works them out from
-  lots. How its report shows them has not been compared.
+  lots and its report counts them as income. In the year compared, they were the
+  whole difference between the report's income and `cash_flow`'s, month by month.
 - **Checked:** the 2021 budget's targets and spending for all 12 months and the
   year, and the 2023 budget one level down, agree to the dollar.
+
+## Amendment (2026-12-16): options in list_portfolio
+
+The maintainer compared `list_portfolio` with Quicken's portfolio view. Funds
+agreed; options did not.
+
+- **An option's units are contracts.** `ZSECURITY.ZSHARESPERCONTRACT` holds the
+  shares in one, and 0 for anything that is not an option. `shares` is now
+  units times that, as Quicken shows it, so `market_value` and the gain follow.
+- **A short position has a gain.** Its cost basis is negative (what the sale
+  brought in), so a gain is null only when the cost basis is 0, and the
+  percentage divides by the basis without its sign. This replaces "null without
+  a positive cost basis" above. For a holding with no cost recorded Quicken
+  shows its whole value as gain; the tool keeps null.
+- **Not compared:** bonds.
+
+## Amendment (2026-12-16): list_accounts works out balances
+
+Until now balances came only from the bank, and v1 ruled out deriving them from
+transactions. The maintainer compared them with Quicken's sidebar: the bank's
+figure can be months old, and for an investment account it is only the cash.
+
+- **`balance` is the sum of the account's transactions,** without scheduled
+  ones, plus its holdings at the latest stored price, each rounded to the cent.
+  This replaces "never derived from transaction sums" in v1. It gives the
+  sidebar's figure for every account compared, of every type, and its total.
+- **Report-excluded transactions count.** They move money all the same.
+- **The bank's figure stays** in `institution_balance`, with its date.
+- **Null, not too low.** A holding with no price makes the balance null.
+- **One holdings query,** `list_portfolio.priced_cte`, serves both tools.
+- **Inferred:** transactions dated after today are left out. The file compared
+  had none.
+
+The version moves to 0.9.0.

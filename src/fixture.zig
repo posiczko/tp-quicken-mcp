@@ -103,9 +103,9 @@ pub const unlocked_sql =
     \\  (1017, 16, NULL, 115, 20.0, NULL, NULL);
     \\
     \\-- Investments: a position is one security in one account, held as lots.
-    \\CREATE TABLE ZSECURITY (Z_PK INTEGER PRIMARY KEY, ZNAME VARCHAR, ZTICKER VARCHAR);
-    \\INSERT INTO ZSECURITY VALUES (30, 'Acme Index Fund', 'ACMEX'), (31, 'Private Bond', NULL),
-    \\  (32, 'Sold Out Corp', 'SOLD');
+    \\CREATE TABLE ZSECURITY (Z_PK INTEGER PRIMARY KEY, ZNAME VARCHAR, ZTICKER VARCHAR, ZSHARESPERCONTRACT DECIMAL);
+    \\INSERT INTO ZSECURITY VALUES (30, 'Acme Index Fund', 'ACMEX', 0), (31, 'Private Bond', NULL, 0),
+    \\  (32, 'Sold Out Corp', 'SOLD', 0);
     \\CREATE TABLE ZPOSITION (Z_PK INTEGER PRIMARY KEY, ZACCOUNT INTEGER, ZSECURITY INTEGER);
     \\INSERT INTO ZPOSITION VALUES (40, 5, 30), (41, 5, 31), (42, 5, 32);
     \\CREATE TABLE ZLOT (Z_PK INTEGER PRIMARY KEY, ZPOSITION INTEGER, ZLATESTUNITS DECIMAL, ZLATESTCOSTBASIS DECIMAL);
@@ -205,6 +205,10 @@ pub const unlocked_sql =
     \\-- Quicken's budget window counts the accounts that are used in reports.
     \\ALTER TABLE ZACCOUNT ADD COLUMN ZUSEDINREPORTS INTEGER;
     \\UPDATE ZACCOUNT SET ZUSEDINREPORTS = 1;
+    \\-- A transaction's own amount is the sum of its splits.
+    \\ALTER TABLE ZTRANSACTION ADD COLUMN ZAMOUNT DECIMAL;
+    \\UPDATE ZTRANSACTION SET ZAMOUNT =
+    \\  (SELECT SUM(s.ZAMOUNT) FROM ZCASHFLOWTRANSACTIONENTRY s WHERE s.ZPARENT = ZTRANSACTION.Z_PK);
 ;
 
 /// What `<bundle>/data` holds while Quicken is closed: Core Data metadata

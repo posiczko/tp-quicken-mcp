@@ -2,7 +2,7 @@
 
 # tp-quicken-mcp
 
-![Version](https://img.shields.io/badge/Version-0.8.2-1565C0?style=for-the-badge)
+![Version](https://img.shields.io/badge/Version-0.9.0-1565C0?style=for-the-badge)
 ![Zig](https://img.shields.io/badge/Zig-0.17.1-F7A41D?style=for-the-badge&logo=zig&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-linked_statically-003B57?style=for-the-badge&logo=sqlite&logoColor=white)
 ![MCP](https://img.shields.io/badge/MCP-stdio-6E56CF?style=for-the-badge)
@@ -74,7 +74,7 @@ zig build install-claude-code -Doptimize=safe
 ```
 
 Then open your file in Quicken, start a **new** Claude Code session and ask
-"List my accounts with their bank balances."
+"List my accounts with their balances."
 
 <details>
 <summary>Other clients, and what the two commands do</summary>
@@ -284,7 +284,7 @@ go in `env` beside `QUICKEN_DB_PATH`.
 
 | Ask | Tool |
 |---|---|
-| "List my accounts with their bank balances." | `list_accounts` |
+| "List my accounts with their balances." | `list_accounts` |
 | "Which business expense categories do I have?" | `list_categories` |
 | "Show my restaurant transactions over $50 this year." | `query_transactions` |
 | "Find every transaction mentioning Costco since June." | `query_transactions` |
@@ -316,7 +316,7 @@ failing. Open the file and ask again; the server needs no restart.
 
 | Tool | Answers | Result |
 |---|---|---|
-| [`list_accounts`](#list_accounts) | Which accounts are there, and what did the bank last report? | array |
+| [`list_accounts`](#list_accounts) | Which accounts are there, and what is in them? | array |
 | [`list_categories`](#list_categories) | What is the category tree? | array |
 | [`query_transactions`](#query_transactions) | Which transactions match these filters, and what do they add up to? | object with rows and totals |
 | [`search_payees`](#search_payees) | How is this merchant spelled, and how often is it used? | object with rows and count |
@@ -338,7 +338,7 @@ Which one to reach for:
   part of the tree.
 - **Individual transactions:** `query_transactions`. If a merchant filter
   finds nothing, run `search_payees` first to see how the name is spelled.
-- **Balances:** `list_accounts`. They come from the bank, never from sums.
+- **Balances:** `list_accounts`, in its `balance` field.
 - **Why a payee has its name or its category:** `list_renaming_rules` for
   the name, `list_quickfill_rules` for the category.
 - **Budgets:** `budget_vs_actual`. If it finds none for the months you asked
@@ -390,9 +390,8 @@ one was chosen.
   reported as `business_expense` and `business_income`. They are included
   when you filter categories by `expense` or `income`, and counted in spending
   like any other expense.
-- **Balances** in `list_accounts` are the ones your bank last reported, with
-  their date. They are never computed from transactions, and they are null
-  for accounts not connected to a bank.
+- **Balances** in `list_accounts` are the ones in Quicken's sidebar. What the
+  bank last reported is a separate field, with its date.
 
 ## Tool reference
 
@@ -422,9 +421,17 @@ Each tool returns JSON as its text result: an array of objects, or for
 | `account_type` | string | Only this type, ignoring case: `CHECKING`, `SAVINGS`, `CREDITCARD`, `BROKERAGEOTHER`, `RETIREMENTIRA`, `LOAN`, `MORTGAGE`, … Quicken's own names; list all accounts to see yours. |
 
 Each row has `id`, `name`, `type`, `currency`, `active`, `closed`,
-`institution_balance` and `balance_as_of`. The balance is the one your bank last reported, with its date.
-It is `null` for accounts that are not connected to a bank, and it is never
-computed from transactions.
+`balance`, `institution_balance` and `balance_as_of`.
+
+- **`balance` is the one in Quicken's sidebar:** the account's transactions up
+  to today, without scheduled ones. For an investment account it is cash plus
+  holdings at their latest stored prices, and `null` when a holding has no
+  price. Debts are negative.
+- **`institution_balance` is what your bank last reported,** on
+  `balance_as_of`. It can be old, it leaves out an investment account's
+  holdings, and it is `null` for accounts not connected to a bank.
+- **Future-dated transactions are left out of `balance`.** How Quicken's sidebar
+  treats them has not been compared.
 
 <details>
 <summary>Example call and result (invented data; a long result is cut to its first rows)</summary>
@@ -439,7 +446,7 @@ Result:
 
 ```json
 [{"id": 1, "name": "Everyday Checking", "type": "CHECKING", "currency": "USD",
-  "active": true, "closed": false,
+  "active": true, "closed": false, "balance": 2318.0,
   "institution_balance": 1234.56, "balance_as_of": "2024-01-31"}]
 ```
 
@@ -499,9 +506,9 @@ The result is an object, so that a row limit can never hide the real total:
 
 ```json
 {
-  "total_rows": 258,
+  "total_rows": 312,
   "truncated": true,
-  "totals": [{"currency": "USD", "amount": -1234.56, "rows": 258, "transactions": 250}],
+  "totals": [{"currency": "USD", "amount": -1234.56, "rows": 312, "transactions": 305}],
   "transactions": [{"transaction_id": 1, "posted_date": "2026-11-28", "…": "…"}]
 }
 ```
@@ -753,15 +760,16 @@ One row per security per account: `account`, `security`, `ticker`, `currency`
 - **Prices are stored quotes, not live ones.** `price` is the latest closing
   price Quicken has saved, and `price_date` says how old it is. Both are null,
   with `market_value`, when Quicken has no quote for the security.
-- **Gains need a cost basis.** `gain_loss` and `gain_loss_pct` are null unless
-  the cost basis is positive, because a zero usually means it was never
-  recorded.
+- **Gains need a cost basis.** `gain_loss` and `gain_loss_pct` are null when
+  the cost basis is zero, because that usually means it was never recorded.
 - **Not an account balance.** Holdings are built from tax lots, so cash in the
   account and positions without lots are missing. For a balance, use
   `list_accounts`.
-- **Shares times price** is wrong for options and bonds, which need a contract
-  multiplier or face value.
-- A negative share count is a short position and is kept.
+- **Options count shares, not contracts,** as in Quicken's portfolio view: one
+  contract for 100 shares has `shares` 100.
+- **Bonds have not been checked.** Shares times price may be wrong for them.
+- A negative share count is a short position. Its cost basis is negative too:
+  what selling it brought in.
 
 <details>
 <summary>Example call and result (invented data; a long result is cut to its first rows)</summary>
@@ -1154,12 +1162,12 @@ MCP client ──stdin──▶ main.zig ──▶ mcp.zig ──▶ tools.zig �
   mark as one, and that has no category, is counted: as spending when it
   leaves checking, and as `uncategorized_income` when it arrives there.
   Categorize it in Quicken to fix the figure.
-- **A negative amount on an income category** (a paycheck deduction entered as
-  its own split, say) counts as spending.
+- **Gains and losses on selling shares are not in `cash_flow`.** Quicken's
+  report counts them as income.
 - **No currency conversion.** Rows in different currencies are never added.
 - **Holdings are not balances.** `list_portfolio` is built from tax lots and
-  stored quotes: no cash, no live prices, and shares times price is wrong for
-  options and bonds.
+  stored quotes: no cash, no live prices, and shares times price may be wrong
+  for bonds.
 - **Reconcile status** reads any unknown value as `uncleared`.
 - **Text search folds case for ASCII only.** `café` finds `Café`, but `CAFÉ`
   does not.
@@ -1338,6 +1346,7 @@ Done:
 - [x] `list_renaming_rules` and `list_quickfill_rules` (0.6.0)
 - [x] `--version`; deleted rules and merged payees left out (0.7.0)
 - [x] `list_budgets` and `budget_vs_actual` (0.8.0)
+- [x] Balances as in Quicken's sidebar, and option values (0.9.0)
 - [x] MIT license
 
 Ideas, none of them promised:
