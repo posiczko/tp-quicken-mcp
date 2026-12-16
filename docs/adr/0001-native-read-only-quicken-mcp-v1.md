@@ -515,3 +515,19 @@ accounts left out of reports were counted, which nearly tripled the spending.
   income in the same way (`tools.is_spending`); it used to be spending. With
   that, the report for the whole of 2023 matches to the cent: income, spending
   and net for each month, and 84 category figures.
+
+## Amendment (2026-12-16): share movements are not spending
+
+Counting every account brought in investment accounts, where Quicken files each
+trade under a built-in category such as Buy, Sell or Short Sell. 0.8.1 counted
+those as spending and income. The year used to check it had no trades; a
+comparison with another year's budget showed it. The version moves to 0.8.2.
+
+- **Category type 0 is neither income nor expense.** It holds Transfer,
+  Adjustment, the share movements under Investments, and Uncategorized. Only
+  Uncategorized counts (`tools.counted_money`).
+- **Dividends and interest are income** (type 2) and still count.
+- **Gains and losses on sales are not reported.** Quicken works them out from
+  lots. How its report shows them has not been compared.
+- **Checked:** the 2021 budget's targets and spending for all 12 months and the
+  year, and the 2023 budget one level down, agree to the dollar.

@@ -235,3 +235,28 @@ test "money out on an income category lowers income instead of being spending" {
         try std.testing.expectApproxEqAbs(@as(f64, -112.25), sum, 0.0001);
     }
 }
+
+test "buying and selling shares is neither spending nor income, but dividends are income" {
+    var t = try tools.TestRun.init(.unlocked);
+    defer t.deinit();
+    // Quicken's built-in share movements have type 0, and dividends type 2.
+    try t.change(
+        \\INSERT INTO ZTAG VALUES (900, 76, 0, NULL, 'Investments', 'Investments'), (901, 76, 0, 900, 'Buy', 'Buy'),
+        \\  (902, 76, 0, 900, 'Sell', 'Sell'), (903, 76, 2, 900, 'Dividend Income', 'Dividend Income');
+        \\INSERT INTO ZTRANSACTION (Z_PK, Z_ENT, ZACCOUNT, ZENTEREDDATE) VALUES
+        \\  (900, 80, 5, 727401600), (901, 80, 5, 727401600), (902, 80, 5, 727401600);
+        \\INSERT INTO ZCASHFLOWTRANSACTIONENTRY (Z_PK, Z_ENT, ZCATEGORYTAG, ZPARENT, ZAMOUNT) VALUES
+        \\  (9000, 16, 901, 900, -5000.0), (9001, 16, 902, 901, 6000.0), (9002, 16, 903, 902, 7.0);
+    );
+    const dates = "\"start_date\":\"2024-01-01\",\"end_date\":\"2024-01-31\"";
+    const all = try t.rows("cash_flow", "{" ++ dates ++ "}");
+    try expectRow(all[0], "2024-01", "USD", 3007.0, -157.75);
+    // Nor when the account is asked for by name.
+    const brokerage = try t.rows("cash_flow", "{" ++ dates ++ ",\"account_names\":[\"Brokerage\"]}");
+    try expectRow(brokerage[0], "2024-01", "USD", 7.0, 0.0);
+    for ([_][]const u8{ "spending_by_category", "spending_over_time" }) |tool_name| {
+        var sum: f64 = 0;
+        for (try t.rows(tool_name, "{" ++ dates ++ "}")) |row| sum += row.object.get("total_amount").?.float;
+        try std.testing.expectApproxEqAbs(@as(f64, -157.75), sum, 0.0001);
+    }
+}

@@ -4,6 +4,18 @@ Notable changes to this project. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.2] - 2026-12-16
+
+Do not use 0.8.1. This version includes its fixes, which bring spending, income
+and budget totals into line with Quicken's reports and budget window; they are
+listed under 0.8.1 in `CHANGELOG.md`.
+
+### Fixed
+
+- Buying and selling shares is neither spending nor income. 0.8.1 began to count
+  investment accounts and took every purchase for spending and every sale for
+  income. Dividends and interest are still income.
+
 ## [0.8.1] - 2026-12-16
 
 ### Fixed

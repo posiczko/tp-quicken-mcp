@@ -2,7 +2,7 @@
 
 # tp-quicken-mcp
 
-![Version](https://img.shields.io/badge/Version-0.8.1-1565C0?style=for-the-badge)
+![Version](https://img.shields.io/badge/Version-0.8.2-1565C0?style=for-the-badge)
 ![Zig](https://img.shields.io/badge/Zig-0.17.1-F7A41D?style=for-the-badge&logo=zig&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-linked_statically-003B57?style=for-the-badge&logo=sqlite&logoColor=white)
 ![MCP](https://img.shields.io/badge/MCP-stdio-6E56CF?style=for-the-badge)
@@ -366,6 +366,8 @@ one was chosen.
   - card bills paid from checking (Quicken's built-in Transfer → Credit Card
     Payment category), whose purchases are already counted on the card;
   - balance adjustments (the built-in Adjustment category);
+  - buying, selling and moving shares (the built-in categories under
+    Investments, such as Buy and Sell);
   - scheduled reminders that have not happened yet;
   - transactions marked as excluded from reports.
 - **What the server cannot tell apart.** A card payment filed under one of your
@@ -676,7 +678,7 @@ period first.
   for the part of that month it covers.
 - **Quiet periods.** A period with no counted transactions has no row.
 - **Accounts.** Savings and investment accounts count by default, so interest
-  paid there is in `income`. A transfer into checking is never income,
+  and dividends paid there are in `income`. Gains and losses on shares are not. A transfer into checking is never income,
   whichever accounts you name.
 - **Currencies.** Each currency gets its own row.
 

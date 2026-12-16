@@ -133,7 +133,9 @@ pub const counted_money =
     \\    AND NOT EXISTS (
     \\      SELECT 1 FROM anc JOIN ZTAG z ON z.Z_PK = anc.anc_pk
     \\      WHERE anc.pk = cat.Z_PK AND z.ZTYPE = 0 AND z.ZINTERNALNAME IN ('Transfer', 'Adjustment'))
-    \\    AND NOT (COALESCE(cat.ZTYPE, -1) = 0 AND cat.ZINTERNALNAME IN ('Transfer', 'Adjustment'))
+    \\    -- Type 0 is neither income nor expense. Besides those two groups it holds share
+    \\    -- movements (Buy, Sell, Short Sell); of type 0, only Uncategorized counts.
+    \\    AND NOT (COALESCE(cat.ZTYPE, -1) = 0 AND cat.ZINTERNALNAME IS NOT 'Uncategorized')
 ;
 
 /// Whether a counted split is spending. The category decides, as in Quicken's
