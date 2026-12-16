@@ -18,13 +18,6 @@
 
 <!-- Preview image or GIF goes here once one exists. -->
 
-## Support This Project
-
-If you find this project helpful, consider supporting its development:
-
-[![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/posiczko)
-
-
 ## Concept
 
 > Ask about your own money in plain language, and get answers computed from
@@ -47,7 +40,14 @@ package dependencies.
 > to does not: what a tool returns goes to that client and to the AI model
 > behind it. Connect it only to clients you trust with your finances.
 >
-> 
+> **Use it at your own risk.** There is no warranty of any kind, express or
+> implied. See the [Disclaimer](#disclaimer).
+
+## Support This Project
+
+If you find this project helpful, consider supporting its development:
+
+[![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/posiczko)
 
 ## Features
 
@@ -113,6 +113,7 @@ Then open your file in Quicken, start a **new** Claude Code session and ask
 - [Contributing](#contributing)
 - [Design decisions](#design-decisions)
 - [Credits](#credits)
+- [Disclaimer](#disclaimer)
 - [License](#license)
 
 ## Requirements
@@ -1333,6 +1334,14 @@ Recorded as ADRs in [`docs/adr/`](docs/adr/):
   for the ideas of account balances and a free-text search.
 - The SQLite wrapper, MCP layer, argument parsing, audit log and install steps
   come from the sibling projects tp-things3-mcp and tp-imap-mcp.
+
+## Disclaimer
+
+**Use this software at your own risk.** It is provided "as is", without warranty
+of any kind, express or implied. Its figures may be wrong or incomplete: some of
+what they rest on was inferred from how Quicken stores its data. Check them in
+Quicken before you rely on them for taxes, budgets or any other financial
+decision. The full terms are in the [MIT License](LICENSE).
 
 ## License
 
