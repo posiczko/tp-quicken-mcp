@@ -284,6 +284,8 @@ go in `env` beside `QUICKEN_DB_PATH`.
 
 | Ask | Tool |
 |---|---|
+| "Are my renaming rules set up correctly?" | `list_renaming_rules` |
+| "Evaluate my QuickFill rules and suggest improvements" | `list_quickfill_rules` |
 | "List my accounts with their balances." | `list_accounts` |
 | "What is my net worth?" | `list_accounts` |
 | "Which business expense categories do I have?" | `list_categories` |
