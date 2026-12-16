@@ -1,5 +1,15 @@
 const std = @import("std");
 
+// The server advertises `server_version` to clients, so it has to match the
+// package version. A mismatch fails every `zig build` command.
+comptime {
+    const package = @import("build.zig.zon").version;
+    const advertised = @import("src/mcp.zig").server_version;
+    if (!std.mem.eql(u8, package, advertised)) {
+        @compileError("version mismatch: build.zig.zon has " ++ package ++ ", but server_version in src/mcp.zig is " ++ advertised);
+    }
+}
+
 // Although this function looks imperative, it does not perform the build
 // directly and instead it mutates the build graph (`b`) that will be then
 // executed by an external runner. The functions in `std.Build` implement a DSL

@@ -14,7 +14,7 @@ The server never writes to the file and makes no network requests.
 - Author: Pawel Osiczko
 - License: MIT
 - Platform: macOS, Quicken for Mac
-- Version: 0.6.0
+- Version: 0.7.0
 
 ## Docs
 

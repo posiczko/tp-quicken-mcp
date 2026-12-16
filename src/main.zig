@@ -12,6 +12,7 @@ pub const std_options: std.Options = .{
 
 const usage =
     \\usage: tp_quicken_mcp [--db <path>]
+    \\       tp_quicken_mcp --version
     \\
     \\Serves MCP over stdio. The Quicken file is --db, or else QUICKEN_DB_PATH:
     \\a .quicken bundle or the data file inside it.
@@ -23,6 +24,13 @@ pub fn main(init: std.process.Init) !void {
     const gpa = init.gpa;
 
     const args = try init.minimal.args.toSlice(init.arena.allocator());
+    if (wantsVersion(args)) {
+        // Nothing is served in this mode, so stdout is free for plain text.
+        var buf: [64]u8 = undefined;
+        var out = std.Io.File.stdout().writer(io, &buf);
+        try out.interface.print("{s} {s}\n", .{ mcp.server_name, mcp.server_version });
+        return out.interface.flush();
+    }
     const db_path = dbPath(args, init.environ_map) catch {
         std.debug.print("{s}", .{usage});
         std.process.exit(2);
@@ -94,6 +102,17 @@ pub fn main(init: std.process.Init) !void {
 fn respond(ctx: *mcp.Context, arena: std.mem.Allocator, message: []const u8, out: *std.Io.Writer) !void {
     try mcp.handleMessage(ctx, arena, message, out);
     try out.flush();
+}
+
+/// Only as the sole argument, so `--db --version` still names a file.
+fn wantsVersion(args: []const [:0]const u8) bool {
+    return args.len == 2 and std.mem.eql(u8, args[1], "--version");
+}
+
+test "--version counts only as the sole argument" {
+    try std.testing.expect(wantsVersion(&.{ "x", "--version" }));
+    try std.testing.expect(!wantsVersion(&.{"x"}));
+    try std.testing.expect(!wantsVersion(&.{ "x", "--db", "--version" }));
 }
 
 /// `--db <path>` wins over QUICKEN_DB_PATH; null when neither is set.

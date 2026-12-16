@@ -1,7 +1,8 @@
 <div align="center">
 
-# 💰 tp-quicken-mcp
+# tp-quicken-mcp
 
+![Version](https://img.shields.io/badge/Version-0.7.0-1565C0?style=for-the-badge)
 ![Zig](https://img.shields.io/badge/Zig-0.17.1-F7A41D?style=for-the-badge&logo=zig&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-linked_statically-003B57?style=for-the-badge&logo=sqlite&logoColor=white)
 ![MCP](https://img.shields.io/badge/MCP-stdio-6E56CF?style=for-the-badge)
@@ -11,15 +12,20 @@
 
 **A read-only MCP server that lets Claude and other AI clients answer questions about your Quicken for Mac data.**
 
-<a href="#-quick-start">Quick Start</a> · <a href="#-features">Features</a> · <a href="#-tools-at-a-glance">Tools</a> · <a href="#-tool-reference">Reference</a> · <a href="#limitations">Limitations</a> · <a href="#-roadmap">Roadmap</a>
+<a href="#quick-start">Quick Start</a> · <a href="#features">Features</a> · <a href="#tools-at-a-glance">Tools</a> · <a href="#tool-reference">Reference</a> · <a href="#limitations">Limitations</a> · <a href="#roadmap">Roadmap</a>
 
 </div>
 
 <!-- Preview image or GIF goes here once one exists. -->
 
----
+## Support This Project
 
-## 💡 Concept
+If you find this project helpful, consider supporting its development:
+
+[![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/posiczko)
+
+
+## Concept
 
 > Ask about your own money in plain language, and get answers computed from
 > your Quicken file by rules you can read, without giving anything the power
@@ -40,10 +46,10 @@ package dependencies.
 > The server itself keeps your data on your Mac. The **client** you connect it
 > to does not: what a tool returns goes to that client and to the AI model
 > behind it. Connect it only to clients you trust with your finances.
+>
+> 
 
----
-
-## ✨ Features
+## Features
 
 | Feature | Description |
 |---------|-------------|
@@ -58,9 +64,7 @@ package dependencies.
 | One static binary | No Node, no Python, no package dependencies; SQLite is linked in |
 | One-step client setup | Build steps register the server with Claude Code, Claude Desktop and ChatGPT/Codex |
 
----
-
-## 🚀 Quick Start
+## Quick Start
 
 From the repository root, with Zig 0.17.1 and Homebrew's SQLite installed:
 
@@ -87,17 +91,15 @@ Then open your file in Quicken, start a **new** Claude Code session and ask
 
 </details>
 
----
-
 ## Contents
 
 - [Requirements](#requirements)
 - [Build and install](#build-and-install)
 - [Client configuration](#client-configuration)
 - [Using the server](#using-the-server)
-- [Tools at a glance](#-tools-at-a-glance)
+- [Tools at a glance](#tools-at-a-glance)
 - [How the numbers are counted](#how-the-numbers-are-counted)
-- [Tool reference](#-tool-reference)
+- [Tool reference](#tool-reference)
 - [Error messages](#error-messages)
 - [Command line and environment variables](#command-line-and-environment-variables)
 - [Audit log](#audit-log)
@@ -107,13 +109,11 @@ Then open your file in Quicken, start a **new** Claude Code session and ask
 - [Troubleshooting](#troubleshooting)
 - [Verify by hand](#verify-by-hand)
 - [Development](#development)
-- [Roadmap](#-roadmap)
-- [Contributing](#-contributing)
+- [Roadmap](#roadmap)
+- [Contributing](#contributing)
 - [Design decisions](#design-decisions)
 - [Credits](#credits)
-- [License](#-license)
-
----
+- [License](#license)
 
 ## Requirements
 
@@ -253,23 +253,33 @@ go in `env` beside `QUICKEN_DB_PATH`.
    does not see a newly registered server. In Claude Code, `/mcp` shows the
    server's status and its ten tools, and `claude mcp list` shows
    `quicken: ✔ Connected`.
-3. Ask in plain language. For example:
-   - "List my accounts with their bank balances."
-   - "What did I spend by category last month?"
-   - "What were my income and spending each month this year?"
-   - "How has my grocery spending changed month by month since January?"
-   - "How do I have Trader Joe's spelled in my payees?"
-   - "What do I hold in my brokerage account, and what is it worth?"
-   - "Show my restaurant transactions over $50 this year."
-   - "Find every transaction mentioning Costco since June."
-   - "Which business expense categories do I have?"
+3. Ask in plain language; the client picks the tool.
+
+| Ask | Tool |
+|---|---|
+| "List my accounts with their bank balances." | `list_accounts` |
+| "Which business expense categories do I have?" | `list_categories` |
+| "Show my restaurant transactions over $50 this year." | `query_transactions` |
+| "Find every transaction mentioning Costco since June." | `query_transactions` |
+| "What in my checking account is not reconciled yet?" | `query_transactions` |
+| "Who did I write check 1042 to?" | `query_transactions` |
+| "List the transfers between my accounts last month." | `query_transactions` |
+| "How do I have Trader Joe's spelled in my payees?" | `search_payees` |
+| "What did I spend by category last month?" | `spending_by_category` |
+| "Break down my housing costs this year by subcategory." | `spending_by_category` |
+| "How has my grocery spending changed month by month since January?" | `spending_over_time` |
+| "What were my income and spending each month this year?" | `cash_flow` |
+| "What do I hold in my brokerage account, and what is it worth?" | `list_portfolio` |
+| "Why does this payee show up as Whole Foods?" | `list_renaming_rules` |
+| "Which category does Quicken fill in for Costco?" | `list_quickfill_rules` |
+
+These are questions to type, not MCP prompts. The server offers tools only, so a
+client shows no prompts or slash commands for it.
 
 If Quicken is closed, every tool answers "the Quicken data is locked" instead of
 failing. Open the file and ask again; the server needs no restart.
 
----
-
-## 🧰 Tools at a glance
+## Tools at a glance
 
 | Tool | Answers | Result |
 |---|---|---|
@@ -297,8 +307,9 @@ Which one to reach for:
 - **Why a payee has its name or its category:** `list_renaming_rules` for
   the name, `list_quickfill_rules` for the category.
 
-The three spending tools and `cash_flow` share one definition of what counts,
-so for the same dates and accounts their spending figures are equal.
+`spending_by_category`, `spending_over_time` and `cash_flow` share one
+definition of what counts, so for the same dates and accounts their spending
+figures are equal.
 
 ## How the numbers are counted
 
@@ -340,9 +351,7 @@ one was chosen.
   their date. They are never computed from transactions, and they are null
   for accounts not connected to a bank.
 
----
-
-## 📖 Tool reference
+## Tool reference
 
 Each tool returns JSON as its text result: an array of objects, or for
 `query_transactions`, `search_payees` and `list_quickfill_rules` an object that
@@ -888,8 +897,10 @@ Protocol problems are JSON-RPC errors, not tool results:
 
 ```
 tp_quicken_mcp [--db <path>]
+tp_quicken_mcp --version
 ```
 
+`--version` on its own prints the name and version and exits.
 `--db` names the Quicken file and wins over `QUICKEN_DB_PATH`. Any other
 argument prints the usage line and exits with status 2.
 
@@ -986,8 +997,6 @@ MCP client ──stdin──▶ main.zig ──▶ mcp.zig ──▶ tools.zig �
 - **SQLite binding.** `src/sqlite.zig` declares the 17 C functions it needs
   by hand. There are no headers, no translate-c step and no package.
 
----
-
 ## Limitations
 
 - **Quicken must be running with the file open.** Otherwise there is nothing
@@ -1051,8 +1060,6 @@ printf '%s\n' \
 With Quicken closed, the third answer is the "data is locked" error. With the
 file open in Quicken, it lists your accounts.
 
----
-
 ## Development
 
 | Task | Command |
@@ -1063,6 +1070,37 @@ file open in Quicken, it lists your accounts.
 | Format | `zig fmt src tools build.zig` |
 | Format check | `zig fmt --check src tools build.zig` |
 | Full rebuild | `zig build clean` |
+
+**Git hooks**
+
+[prek](https://prek.j178.dev), a drop-in replacement for pre-commit, runs the
+hooks in `.pre-commit-config.yaml`. Install them once per clone:
+
+```sh
+brew install prek gitleaks actionlint zizmor
+prek install
+```
+
+| When | Hook | What it does |
+|---|---|---|
+| Commit | gitleaks | Scans the staged changes for secrets |
+| Commit | `detect-private-key`, `forbid-env-files` | Refuse private keys and env files |
+| Commit, push | `check-added-large-files` | Refuses new files over 512 KB |
+| Commit | `check-merge-conflict` | Refuses conflict markers left over from a merge |
+| Commit | `zig-fmt` | Runs `zig fmt --check` on staged Zig files |
+| Push | gitleaks | Scans the whole history for secrets |
+| Push | actionlint, zizmor | Check the GitHub Actions workflows for mistakes and security problems |
+
+```sh
+prek run                                     # commit hooks on what is staged
+prek run --all-files                         # commit hooks on every tracked file
+prek run --all-files --stage pre-push        # push hooks
+```
+
+The hooks only check; they never change your files. When `zig-fmt` stops a
+commit, run `zig fmt src tools build.zig`, stage the result and commit again.
+The tests are not a hook: run them yourself, and CI runs them again along with
+the format check.
 
 | Layer | Technology |
 |-------|-----------|
@@ -1076,6 +1114,9 @@ file open in Quicken, it lists your accounts.
 
 ```
 tp-quicken-mcp/
+├── .github/workflows/
+│   └── ci.yml                 format, test, build and smoke-test on macOS
+├── .pre-commit-config.yaml    git hooks (see Development)
 ├── build.zig                  build, test, install and client steps
 ├── build.zig.zon              package metadata and version
 ├── config/
@@ -1105,6 +1146,7 @@ tp-quicken-mcp/
 ├── tools/
 │   └── mcp_config.zig         edits client config files for the install steps
 ├── docs/adr/                  architecture decision records
+├── CHANGELOG.md               changes in each version
 ├── CLAUDE.md                  guidance for AI coding assistants
 ├── THIRD_PARTY_NOTICES.md
 ├── llms.txt                   short project card for language models
@@ -1134,11 +1176,10 @@ tp-quicken-mcp/
 - Test data is invented. Never commit real financial data, and never put a
   real file name in the repository.
 - The version lives in `build.zig.zon` and in `mcp.server_version`; change
-  both.
+  both, or `zig build` fails. Then update the badge at the top of this file,
+  `llms.txt` and `llms-full.txt`, which only CI checks.
 
----
-
-## 🧭 Roadmap
+## Roadmap
 
 Done:
 
@@ -1148,6 +1189,7 @@ Done:
 - [x] `spending_over_time`, `search_payees` and `list_portfolio` (0.4.0)
 - [x] Filters on reconcile status, check number and transfers (0.5.0)
 - [x] `list_renaming_rules` and `list_quickfill_rules` (0.6.0)
+- [x] `--version`; deleted rules and merged payees left out (0.7.0)
 - [x] MIT license
 
 Ideas, none of them promised:
@@ -1157,9 +1199,7 @@ Ideas, none of them promised:
 - [ ] A read-only SQL tool, guarded by SQLite itself and not by keyword checks
 - [ ] Budgets and scheduled bills
 
----
-
-## 🤝 Contributing
+## Contributing
 
 Changes are welcome under the project's [MIT License](LICENSE). For any change:
 
@@ -1168,7 +1208,8 @@ Changes are welcome under the project's [MIT License](LICENSE). For any change:
 - use only invented data in tests;
 - write commit messages in the
   [Conventional Commits](https://www.conventionalcommits.org) form;
-- record significant decisions in `docs/adr/`.
+- record significant decisions in `docs/adr/`, and user-visible changes in
+  [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Design decisions
 
@@ -1187,9 +1228,7 @@ Recorded as ADRs in [`docs/adr/`](docs/adr/):
 - The SQLite wrapper, MCP layer, argument parsing, audit log and install steps
   come from the sibling projects tp-things3-mcp and tp-imap-mcp.
 
----
-
-## 📄 License
+## License
 
 [MIT](LICENSE). Pawel Osiczko.
 

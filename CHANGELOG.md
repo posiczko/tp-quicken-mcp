@@ -1,0 +1,86 @@
+# Changelog
+
+Notable changes to this project. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.7.0] - 2026-12-16
+
+### Added
+
+- `tp_quicken_mcp --version` prints the name and version and exits.
+- A GitHub Actions workflow checks formatting, runs the tests, builds the server
+  and smoke-tests it on Apple Silicon macOS. It also checks that the version in
+  the README, `llms.txt` and `llms-full.txt` matches the package.
+- Git hooks scan for secrets and check formatting before a commit.
+
+### Fixed
+
+- `list_quickfill_rules` leaves out rules deleted in Quicken, which keeps their
+  rows.
+- `search_payees` leaves out payees that were merged away or deleted in Quicken.
+
+## [0.6.0] - 2026-12-08
+
+### Added
+
+- `list_renaming_rules` lists the rules Quicken uses to rename downloaded payees.
+- `list_quickfill_rules` lists the QuickFill rules with their splits. It has a
+  row limit and an `offset` for reading the rest.
+
+## [0.5.0] - 2026-12-08
+
+### Added
+
+- `query_transactions` filters on `reconcile_status`, `check_number` and
+  `is_transfer`.
+- MIT license.
+
+## [0.4.0] - 2026-12-07
+
+### Added
+
+- `spending_over_time` gives spending per month or year, optionally broken down
+  by category level.
+- `search_payees` finds payees by name.
+- `list_portfolio` lists investment holdings with their latest stored quote.
+
+## [0.3.0] - 2026-12-07
+
+### Added
+
+- `cash_flow` gives income, spending and net per month or year and currency.
+- `query_transactions` rows have `is_transfer`, `check_number` and
+  `reconcile_status`.
+
+## [0.2.0] - 2026-12-07
+
+### Added
+
+- `spending_by_category` takes a `category` argument that narrows it to one
+  branch, and its rows report `refunds`.
+
+### Changed
+
+- **Breaking:** `spending_by_category` takes `level` in place of `group_by`.
+- **Breaking:** `query_transactions` returns an object with `transactions`,
+  `total_rows`, `truncated` and per-currency `totals`, where it used to return
+  an array.
+- **Breaking:** arguments a tool does not know are errors. They used to be
+  ignored.
+- `query_transactions` and `list_categories` return each category's full path,
+  and the `category` filter covers the whole branch.
+- Refunds on expense categories are netted against spending.
+
+### Fixed
+
+- Spending in categories nested more than two levels deep is rolled up
+  correctly.
+- A read that meets Quicken's write lock says that Quicken is saving, where it
+  used to say that the file was locked.
+
+## [0.1.0] - 2026-12-07
+
+Initial version, with `list_accounts`, `list_categories`, `query_transactions`
+and `spending_by_category`, a local audit log of tool calls, and install steps
+for Claude Code, Claude Desktop and ChatGPT.

@@ -16,8 +16,8 @@ pub const Context = struct {
 };
 
 pub const server_name = "tp-quicken-mcp";
-/// Keep in step with `.version` in build.zig.zon.
-pub const server_version = "0.6.0";
+/// Keep in step with `.version` in build.zig.zon; build.zig checks it.
+pub const server_version = "0.7.0";
 const instructions = "Read-only access to Quicken for Mac data. Quicken must be running with the file open.";
 
 /// Newest first. We answer with the client's version when we know it,
@@ -221,6 +221,13 @@ test "initialize negotiates the protocol version" {
     try expectResponse(&conn,
         \\{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2099-01-01"}}
     , &.{"\"protocolVersion\":\"2025-11-25\""});
+}
+
+test "initialize advertises the server name and version" {
+    var conn = unconfigured();
+    try expectResponse(&conn,
+        \\{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}
+    , &.{"\"serverInfo\":{\"name\":\"" ++ server_name ++ "\",\"version\":\"" ++ server_version ++ "\"}"});
 }
 
 test "tools/list includes every tool, read-only" {
