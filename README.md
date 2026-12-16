@@ -309,6 +309,44 @@ go in `env` beside `QUICKEN_DB_PATH`.
 | "Which housing subcategories went over budget in the first quarter?" | `budget_vs_actual` |
 | "What did I spend money on that I had not budgeted for?" | `budget_vs_actual` |
 
+Here are some other questions that are useful for exploring your data:
+
+_Cleaning up your records_
+* Which uncategorized transactions are the largest this year?
+* Which payments or transfers are being counted as spending or income by mistake?
+* Are there any duplicate transactions?
+* What haven't I reconciled in my ABC checking account?
+
+_Spending_
+* What subscriptions am I paying for, and what do they cost per year?
+* How does my spending this year compare with last year, by category?
+* Which categories have grown the most since 2023?
+* How much did I spend on restaurants each month this year?
+* What were my 20 largest purchases this year? 
+* Which budgets do I have, and for which years?
+* Which payees have I spent money on?
+* Which categories have I spent money on?
+* Which accounts have I spent money from?
+
+_Income and cash flow_
+* Did I spend more than I earned this year, and in which months?
+* How much rent did I receive this year, and what did the rental cost me?
+* How much did I gain or lose on investment sales this year?
+
+_Taxes_
+* What were my business expenses this year, by category?
+* Which business subscriptions are filed under personal expenses?
+* How much did I pay toward health insurance and medical costs?
+
+_Budget_
+* Which categories went over budget, and by how much?
+What am I spending on that isn't in my budget?
+Based on the last 12 months, what would a realistic 2027 budget look like?
+
+_Investments_
+* What are my largest holdings, and what percentage of the portfolio does each represent?
+* Which holdings are losing money?
+
 These are questions to type, not MCP prompts. The server offers tools only, so a
 client shows no prompts or slash commands for it.
 
