@@ -1,7 +1,7 @@
 //! cash_flow: income, spending and their net per month or year. Spending is
 //! counted exactly as in spending_by_category (both use tools.counted_money),
 //! so the two tools agree; income is every other counted amount, except
-//! money in with no category on a credit card.
+//! money in with no category on a credit card, plus the gains on sales.
 
 const std = @import("std");
 const tools = @import("../tools.zig");
@@ -10,15 +10,16 @@ pub const tool: tools.Tool = .{
     .name = "cash_flow",
     .description = "Income, spending and net per month (or per year) between two dates (inclusive), oldest first. " ++
         "`spending` is negative and matches spending_by_category for the same dates and accounts: money out, " ++
-        "minus refunds. `income` is all other money in: paychecks, interest, deposits with no category, minus money out on an " ++
-        "income category. `uncategorized_income` " ++
-        "is the part of `income` with no category, which may be income or an unmarked transfer; say so when it " ++
-        "is large. Money in with no category on a credit card is a payment or credit, and is left out. " ++
-        "`net` is income plus spending. Gains and losses on selling shares are not included, though Quicken's report counts them as income. Leaves out transfers, card payments and balance adjustments (Quicken's " ++
-        "built-in Transfer and Adjustment categories), scheduled transactions and transactions excluded from " ++
-        "reports. Periods with no activity have no row. Each currency gets its own row, so totals never mix " ++
-        "currencies. Defaults to the accounts in Quicken's reports: all except separate accounts and " ++
-        "investment accounts that track only holdings.",
+        "minus refunds. `income` is all other money in: paychecks, interest, dividends, gains on sales, deposits " ++
+        "with no category, minus money out on an income category. `uncategorized_income` is the part of `income` " ++
+        "with no category, which may be income or an unmarked transfer; say so when it is large. `realized_gain` " ++
+        "is the part that is gains less losses on selling investments, not cash received; where no cost was " ++
+        "recorded, the whole sale counts as gain. Money in with no category on a credit card is a payment or " ++
+        "credit, and is left out. `net` is income plus spending. Leaves out transfers, card payments and balance " ++
+        "adjustments (Quicken's built-in Transfer and Adjustment categories), scheduled transactions and " ++
+        "transactions excluded from reports. Periods with no activity have no row. Each currency gets its own " ++
+        "row, so totals never mix currencies. Defaults to the accounts in Quicken's reports: all except separate " ++
+        "accounts and investment accounts that track only holdings.",
     .input_schema =
     \\{"type":"object","properties":{
     \\"start_date":{"type":"string","description":"First day, YYYY-MM-DD"},
@@ -40,7 +41,8 @@ const sql = "WITH RECURSIVE " ++ tools.category_tree ++ ", " ++ tools.category_a
     \\ AS is_spending,
     \\         
 ++ tools.is_uncategorized ++
-    \\ AS no_category
+    \\ AS no_category,
+    \\         0 AS is_gain
     \\  FROM ZTRANSACTION t
     \\  JOIN ZACCOUNT a ON t.ZACCOUNT = a.Z_PK
     \\  JOIN ZCASHFLOWTRANSACTIONENTRY s ON s.ZPARENT = t.Z_PK
@@ -59,10 +61,37 @@ const sql = "WITH RECURSIVE " ++ tools.category_tree ++ ", " ++ tools.category_a
     \\    AND 
 ++ tools.counted_money ++
     \\
+    \\  UNION ALL
+    \\  -- A trade that closes all or part of a lot: its money, less the cost that
+    \\  -- left the lot. A trade over several lots splits its money by units. A
+    \\  -- short position's cost is negative, so the same sum holds. Shares that
+    \\  -- move without a trade (Remove Shares) have no gain, as in Quicken.
+    \\  SELECT strftime(?5, COALESCE(t.ZPOSTEDDATE, t.ZENTEREDDATE) + 978307200, 'unixepoch'),
+    \\         a.ZCURRENCY,
+    \\         COALESCE(t.ZAMOUNT * ABS((COALESCE(m.ZBEFOREUNITS, 0) - COALESCE(m.ZAFTERUNITS, 0)) * 1.0
+    \\           / NULLIF(t.ZUNITS, 0)), 0)
+    \\           - (COALESCE(m.ZBEFORECOSTBASIS, 0) - COALESCE(m.ZAFTERCOSTBASIS, 0)),
+    \\         t.Z_PK, 0, 0, 1
+    \\  FROM ZLOTMOD m
+    \\  JOIN ZTRANSACTION t ON m.ZTRANSACTION = t.Z_PK
+    \\  JOIN ZACCOUNT a ON t.ZACCOUNT = a.Z_PK
+    \\  WHERE COALESCE(t.ZPOSTEDDATE, t.ZENTEREDDATE) >= ?1
+    \\    AND COALESCE(t.ZPOSTEDDATE, t.ZENTEREDDATE) < ?2
+    \\    AND ABS(COALESCE(m.ZAFTERUNITS, 0)) < ABS(COALESCE(m.ZBEFOREUNITS, 0))
+    \\    AND COALESCE(m.ZDELETIONCOUNT, 0) = 0
+    \\    AND COALESCE(t.ZEXCLUDEFROMREPORTS, 0) = 0
+    \\    AND EXISTS (
+    \\      SELECT 1 FROM ZCASHFLOWTRANSACTIONENTRY s JOIN ZTAG c ON c.Z_PK = s.ZCATEGORYTAG
+    \\      WHERE s.ZPARENT = t.Z_PK AND c.ZTYPE = 0 AND c.ZINTERNALNAME IN
+    \\        ('Sell', 'Buy', 'Short Sell', 'Buy to Cover', 'Sell Bonds', 'Buy Bonds'))
+    \\    AND 
+++ tools.countedAccounts("?3", "?4") ++
+    \\
     \\), totals AS (
     \\  SELECT period, currency,
     \\         ROUND(SUM(CASE WHEN is_spending THEN 0 ELSE amount END), 2) AS income,
     \\         ROUND(SUM(CASE WHEN NOT is_spending AND no_category THEN amount ELSE 0 END), 2) AS uncategorized_income,
+    \\         ROUND(SUM(CASE WHEN is_gain THEN amount ELSE 0 END), 2) AS realized_gain,
     \\         ROUND(SUM(CASE WHEN is_spending THEN amount ELSE 0 END), 2) AS spending,
     \\         ROUND(SUM(amount), 2) AS net,
     \\         COUNT(DISTINCT transaction_id) AS transaction_count
@@ -73,6 +102,7 @@ const sql = "WITH RECURSIVE " ++ tools.category_tree ++ ", " ++ tools.category_a
     \\  'currency', currency,
     \\  'income', income,
     \\  'uncategorized_income', uncategorized_income,
+    \\  'realized_gain', realized_gain,
     \\  'spending', spending,
     \\  'net', net,
     \\  'transaction_count', transaction_count
@@ -281,4 +311,36 @@ test "an account that tracks only holdings counts only when asked for" {
     }
     const asked = try t.rows("cash_flow", "{" ++ dates ++ ",\"account_names\":[\"Brokerage\"]}");
     try expectRow(asked[0], "2024-01", "USD", 7.0, -5000.0);
+}
+
+test "gains and losses on sales are income, shown apart" {
+    var t = try tools.TestRun.init(.unlocked);
+    defer t.deinit();
+    try t.change(
+        \\INSERT INTO ZTAG VALUES (900, 76, 0, NULL, 'Investments', 'Investments'), (901, 76, 0, 900, 'Buy', 'Buy'),
+        \\  (902, 76, 0, 900, 'Sell', 'Sell'), (903, 76, 0, 900, 'Buy to Cover', 'Buy to Cover'),
+        \\  (904, 76, 0, 900, 'Remove Shares', 'Remove Shares');
+        \\INSERT INTO ZTRANSACTION (Z_PK, Z_ENT, ZACCOUNT, ZENTEREDDATE, ZAMOUNT, ZUNITS, ZEXCLUDEFROMREPORTS) VALUES
+        \\  (900, 80, 5, 727401600, -1000.0, 10, 0), (901, 80, 5, 727401600, 900.0, -6, 0),
+        \\  (902, 80, 5, 727401600, -240.0, 1, 0), (903, 80, 5, 727401600, 0.0, -2, 0),
+        \\  (904, 80, 5, 727401600, 500.0, -1, 1);
+        \\INSERT INTO ZCASHFLOWTRANSACTIONENTRY (Z_PK, Z_ENT, ZCATEGORYTAG, ZPARENT, ZAMOUNT) VALUES
+        \\  (9000, 16, 901, 900, -1000.0), (9001, 16, 902, 901, 900.0), (9002, 16, 903, 902, -240.0),
+        \\  (9003, 16, 904, 903, 0.0), (9004, 16, 902, 904, 500.0);
+        \\INSERT INTO ZLOTMOD VALUES
+        \\  -- Buying opens a lot: no gain.
+        \\  (900, 1, 900, 0, 0, 10, 0, 1000.0),
+        \\  -- Six shares sold for 900 out of two lots: 4 that cost 400, 2 that cost 350. A gain of 150.
+        \\  (901, 1, 901, 0, 10, 6, 1000.0, 600.0), (902, 2, 901, 0, 2, 0, 350.0, 0),
+        \\  -- Sold short for 300 and bought back for 240. A gain of 60.
+        \\  (903, 3, 902, 0, -1, 0, -300.0, 0),
+        \\  -- Shares that left without a sale, and a sale excluded from reports: no gain.
+        \\  (904, 1, 903, 0, 6, 4, 600.0, 400.0), (905, 4, 904, 0, 1, 0, 1.0, 0);
+    );
+    const dates = "\"start_date\":\"2024-01-01\",\"end_date\":\"2024-01-31\"";
+    const all = try t.rows("cash_flow", "{" ++ dates ++ "}");
+    try expectRow(all[0], "2024-01", "USD", 3210.0, -157.75);
+    try tools.expectField(all[0], "realized_gain", 210.0);
+    const card = try t.rows("cash_flow", "{" ++ dates ++ ",\"account_types\":[\"CHECKING\"]}");
+    try tools.expectField(card[0], "realized_gain", 0.0);
 }

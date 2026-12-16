@@ -85,6 +85,8 @@ Invariants:
   holdings (`ZSIMPLEINVESTING`) are left out too. Category type 0 (transfers, adjustments,
   share trades) never counts, except Uncategorized.
   `tools.countedAccounts` holds that rule for every summing tool.
+- Gains on sales come from `ZLOTMOD` (a lot's units and cost before and after each trade). Only
+  `cash_flow` reports them, as `realized_gain`, a part of `income`.
 - CI's smoke test lists every tool name; add new ones in `.github/workflows/ci.yml`.
 - The version lives in two places that must match: `build.zig.zon` and
   `mcp.server_version`. `build.zig` fails the build when they differ. The README badge,

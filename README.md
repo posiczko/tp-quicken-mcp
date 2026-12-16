@@ -2,7 +2,7 @@
 
 # tp-quicken-mcp
 
-![Version](https://img.shields.io/badge/Version-0.9.1-1565C0?style=for-the-badge)
+![Version](https://img.shields.io/badge/Version-0.10.0-1565C0?style=for-the-badge)
 ![Zig](https://img.shields.io/badge/Zig-0.17.1-F7A41D?style=for-the-badge&logo=zig&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-linked_statically-003B57?style=for-the-badge&logo=sqlite&logoColor=white)
 ![MCP](https://img.shields.io/badge/MCP-stdio-6E56CF?style=for-the-badge)
@@ -431,8 +431,8 @@ Each row has `id`, `name`, `type`, `currency`, `active`, `closed`,
 - **`institution_balance` is what your bank last reported,** on
   `balance_as_of`. It can be old, it leaves out an investment account's
   holdings, and it is `null` for accounts not connected to a bank.
-- **Future-dated transactions are left out of `balance`.** How Quicken's sidebar
-  treats them has not been compared.
+- **Future-dated transactions are left out of `balance`,** as in Quicken's
+  sidebar.
 
 <details>
 <summary>Example call and result (invented data; a long result is cut to its first rows)</summary>
@@ -564,7 +564,7 @@ Result:
 | Argument | Type | Meaning |
 |---|---|---|
 | `start_date`, `end_date` | `YYYY-MM-DD`, required | Date range, inclusive |
-| `account_types` | list of strings | Accounts of these types only. Omit to count every account except separate ones. |
+| `account_types` | list of strings | Accounts of these types only. Omit to count the accounts in Quicken's reports. |
 | `account_names` | list of strings | Accounts by exact name; overrides `account_types` |
 | `level` | integer 1–32 | Depth of the category tree to group at. 1 (default) is top-level categories, 2 their subcategories, and so on. |
 | `category` | string | Only categories whose path contains this: that category and everything beneath it |
@@ -621,7 +621,7 @@ Result:
 |---|---|---|
 | `start_date`, `end_date` | `YYYY-MM-DD`, required | Date range, inclusive |
 | `period` | `month` or `year` | Size of each row's period (default `month`) |
-| `account_types` | list of strings | Accounts of these types only. Omit to count every account except separate ones. |
+| `account_types` | list of strings | Accounts of these types only. Omit to count the accounts in Quicken's reports. |
 | `account_names` | list of strings | Accounts by exact name; overrides `account_types` |
 | `level` | integer 1–32 | Break each period down by category at this depth of the tree. Omit for one row per period. |
 | `category` | string | Only categories whose path contains this: that category and everything beneath it |
@@ -661,12 +661,12 @@ Result:
 |---|---|---|
 | `start_date`, `end_date` | `YYYY-MM-DD`, required | Date range, inclusive |
 | `period` | `month` or `year` | Size of each row's period (default `month`) |
-| `account_types` | list of strings | Accounts of these types only. Omit to count every account except separate ones. |
+| `account_types` | list of strings | Accounts of these types only. Omit to count the accounts in Quicken's reports. |
 | `account_names` | list of strings | Accounts by exact name; overrides `account_types` |
 
 Each row has `period` (`2026-11`, or `2026` by year), `currency`, `income`,
-`uncategorized_income`, `spending`, `net` and `transaction_count`, oldest
-period first.
+`uncategorized_income`, `realized_gain`, `spending`, `net` and
+`transaction_count`, oldest period first.
 
 - **Spending** is negative and is counted exactly as in
   `spending_by_category`: money out minus refunds, with the same things left
@@ -679,6 +679,11 @@ period first.
   cannot tell whether such a deposit is income or a transfer that was not
   marked as one, so treat it as unverified. Categorize it in Quicken to settle
   it.
+- **Gains on sales.** `realized_gain` is the part of `income` that is gains less
+  losses on selling investments, as in Quicken's report. It is worked out from
+  the cost Quicken stores for each lot, so it is not cash received. Where no
+  cost was recorded, the whole sale counts as gain, as it does in Quicken.
+  Options that expire or are exercised have no gain of their own.
 - **Credit cards.** Money in with no category on a credit card account is a
   payment or a credit, never income. It is left out of `income` and `net`.
 - **Net** is `income` plus `spending`.
@@ -686,8 +691,8 @@ period first.
   for the part of that month it covers.
 - **Quiet periods.** A period with no counted transactions has no row.
 - **Accounts.** Savings and investment accounts count by default, so interest
-  and dividends paid there are in `income`. Gains and losses on shares are not. A transfer into checking is never income,
-  whichever accounts you name.
+  and dividends paid there are in `income`. A transfer into checking is never
+  income, whichever accounts you name.
 - **Currencies.** Each currency gets its own row.
 
 <details>
@@ -703,11 +708,11 @@ Result:
 
 ```json
 [{"period": "2024-01", "currency": "USD", "income": 3000.0, "uncategorized_income": 0.0,
-  "spending": -157.75, "net": 2842.25, "transaction_count": 4},
+  "realized_gain": 0.0, "spending": -157.75, "net": 2842.25, "transaction_count": 4},
  {"period": "2024-02", "currency": "USD", "income": 0.0, "uncategorized_income": 0.0,
-  "spending": -60.0, "net": -60.0, "transaction_count": 1},
+  "realized_gain": 0.0, "spending": -60.0, "net": -60.0, "transaction_count": 1},
  {"period": "2024-03", "currency": "USD", "income": 250.0, "uncategorized_income": 250.0,
-  "spending": 0.0, "net": 250.0, "transaction_count": 1}]
+  "realized_gain": 0.0, "spending": 0.0, "net": 250.0, "transaction_count": 1}]
 ```
 
 </details>
@@ -953,7 +958,7 @@ Result:
 | `budget` | string | Budget name, ignoring case. Omit to use the newest budget that covers these months. |
 | `level` | integer 1–32 | Depth of the category tree to group at. 1 (default) is top-level categories. |
 | `category` | string | Only categories whose path contains this: that category and everything beneath it |
-| `account_types` | list of strings | Accounts to count spending in. Omit to count every account except separate ones, as Quicken's budget window does. |
+| `account_types` | list of strings | Accounts to count spending in. Omit to count the accounts in Quicken's reports, as its budget window does. |
 | `account_names` | list of strings | Accounts by exact name; overrides `account_types` |
 
 The result is an object with `budget` (its name), `currency`, `start_month`,
@@ -1163,8 +1168,8 @@ MCP client ──stdin──▶ main.zig ──▶ mcp.zig ──▶ tools.zig �
   mark as one, and that has no category, is counted: as spending when it
   leaves checking, and as `uncategorized_income` when it arrives there.
   Categorize it in Quicken to fix the figure.
-- **Gains and losses on selling shares are not in `cash_flow`.** Quicken's
-  report counts them as income.
+- **Money in with no category on a credit card** is income in Quicken's report,
+  but `cash_flow` leaves it out.
 - **No currency conversion.** Rows in different currencies are never added.
 - **Holdings are not balances.** `list_portfolio` is built from tax lots and
   stored quotes: no cash, no live prices, and shares times price may be wrong
@@ -1349,6 +1354,7 @@ Done:
 - [x] `--version`; deleted rules and merged payees left out (0.7.0)
 - [x] `list_budgets` and `budget_vs_actual` (0.8.0)
 - [x] Balances as in Quicken's sidebar, and option values (0.9.0)
+- [x] Gains on sales in `cash_flow` (0.10.0)
 - [x] MIT license
 
 Ideas, none of them promised:

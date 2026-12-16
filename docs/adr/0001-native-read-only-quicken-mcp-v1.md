@@ -561,8 +561,8 @@ figure can be months old, and for an investment account it is only the cash.
 - **The bank's figure stays** in `institution_balance`, with its date.
 - **Null, not too low.** A holding with no price makes the balance null.
 - **One holdings query,** `list_portfolio.priced_cte`, serves both tools.
-- **Inferred:** transactions dated after today are left out. The file compared
-  had none.
+- **Transactions dated after today are left out.** Checked by adding one in
+  Quicken: the sidebar did not change.
 
 The version moves to 0.9.0.
 
@@ -583,3 +583,26 @@ that counted, so they matched without this rule.
   credit card is income in Quicken's report but left out here, as decided above.
 
 The version moves to 0.9.1.
+
+## Amendment (2026-12-16): gains on sales in cash_flow
+
+Gains on sales were the whole difference between `cash_flow`'s income and the
+report's in one year. They can be read from the file after all.
+
+- **`ZLOTMOD` holds what each trade did to each lot:** units and cost before and
+  after. A gain is the trade's money less the cost that left the lot, so the
+  cost basis method (FIFO or other) is already applied. A trade over several
+  lots splits its money by units. Short positions need no special case.
+- **Only trades count** (Sell, Buy to Cover and the like). Add Shares and Remove
+  Shares also close lots, when an option expires or is exercised, but Quicken's
+  report shows no gain for them.
+- **`realized_gain` is a part of `income`,** as `uncategorized_income` is, so the
+  totals agree with Quicken's and a client can still take it out.
+- **No recorded cost means the whole sale is gain,** as in Quicken. This differs
+  from `list_portfolio`, which gives no gain then: here the totals must agree.
+- **Checked:** income and net match the report for every month of two years, one
+  with trades in 11 months and one with none. In a third year only credit card
+  credits with no category differ.
+
+This replaces "gains and losses on sales are not reported" above. The version
+moves to 0.10.0.

@@ -5,7 +5,7 @@
 tp-quicken-mcp is a read-only MCP server for Quicken for Mac, written in Zig
 0.17.1 with SQLite linked in statically. An MCP client (Claude Code, Claude
 Desktop, ChatGPT desktop, Codex CLI) starts the binary and talks to it over
-stdin and stdout with newline-delimited JSON-RPC 2.0. Version 0.9.1.
+stdin and stdout with newline-delimited JSON-RPC 2.0. Version 0.10.0.
 
 - Reads only. The database is opened with SQLite's read-only flag.
 - No free-form SQL: each tool is one fixed query with bound parameters.
@@ -45,7 +45,8 @@ negative for money out. Unknown arguments are rejected with an error.
   account_names?, level?, category?): net spending per month or year;
   with level, broken down by category.
 - cash_flow(start_date, end_date, period?, account_types?, account_names?):
-  income, uncategorized_income, spending and net per month or year.
+  income, uncategorized_income, realized_gain (gains less losses on sales),
+  spending and net per month or year. The middle two are parts of income.
 - list_portfolio(account_names?): holdings per security per account with
   shares, cost basis, the latest stored price and its date, market value
   and gain. Prices are stored quotes, not live. Options count the shares their
@@ -83,8 +84,8 @@ negative for money out. Unknown arguments are rejected with an error.
 - Left out of spending and income: transfers between accounts, Quicken's
   built-in Transfer categories (such as Credit Card Payment), balance
   adjustments, buying and selling shares, scheduled transactions, transactions
-  excluded from reports. Dividends and interest are income; gains on sales are
-  not reported.
+  excluded from reports. Dividends, interest and gains on sales are
+  income.
 - Income is every other counted amount. Money out on an income category lowers
   income and is not spending. Money in with no category
   is reported apart as uncategorized_income, and is left out entirely on
