@@ -4,6 +4,13 @@ Notable changes to this project. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- A GitHub Actions workflow builds and publishes a release, with a checksum,
+  when a version tag is pushed.
+
 ## [0.8.0] - 2026-12-16
 
 ### Added

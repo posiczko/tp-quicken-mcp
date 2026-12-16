@@ -1217,7 +1217,8 @@ the format check.
 ```
 tp-quicken-mcp/
 ├── .github/workflows/
-│   └── ci.yml                 format, test, build and smoke-test on macOS
+│   ├── ci.yml                 format, test, build and smoke-test on macOS
+│   └── release.yml            build and publish a release from a version tag
 ├── .pre-commit-config.yaml    git hooks (see Development)
 ├── build.zig                  build, test, install and client steps
 ├── build.zig.zon              package metadata and version
@@ -1283,6 +1284,10 @@ tp-quicken-mcp/
 - The version lives in `build.zig.zon` and in `mcp.server_version`; change
   both, or `zig build` fails. Then update the badge at the top of this file,
   `llms.txt` and `llms-full.txt`, which only CI checks.
+- To release, give the version a section in `CHANGELOG.md`, wait for CI to pass
+  on `main`, then push a tag such as `v0.8.0`. `release.yml` tests and builds
+  that tag and publishes it. It stops if the tag, the version and the changelog
+  do not agree.
 
 ## Roadmap
 

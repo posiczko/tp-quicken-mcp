@@ -83,6 +83,9 @@ Invariants:
   `mcp.server_version`. `build.zig` fails the build when they differ. The README badge,
   `llms.txt` and `llms-full.txt` repeat it; only CI (`.github/workflows/ci.yml`) checks
   those, not `zig build`.
+- Pushing a `v*` tag publishes a release (`.github/workflows/release.yml`), with that
+  version's `CHANGELOG.md` section as its notes. Its Zig version and checksum must match
+  `ci.yml`.
 - `README.md` is the full reference, and `llms.txt` and `llms-full.txt` summarise it for
   language models. A change to a tool's arguments, result or counting rules updates all
   three. The README's tool examples are real output for the fixture; keep them true.
