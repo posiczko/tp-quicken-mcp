@@ -17,13 +17,14 @@ pub const tool: tools.Tool = .{
         "`net` is income plus spending. Gains and losses on selling shares are not included, though Quicken's report counts them as income. Leaves out transfers, card payments and balance adjustments (Quicken's " ++
         "built-in Transfer and Adjustment categories), scheduled transactions and transactions excluded from " ++
         "reports. Periods with no activity have no row. Each currency gets its own row, so totals never mix " ++
-        "currencies. Defaults to every account except those Quicken keeps as separate accounts, which its reports also leave out.",
+        "currencies. Defaults to the accounts in Quicken's reports: all except separate accounts and " ++
+        "investment accounts that track only holdings.",
     .input_schema =
     \\{"type":"object","properties":{
     \\"start_date":{"type":"string","description":"First day, YYYY-MM-DD"},
     \\"end_date":{"type":"string","description":"Last day, YYYY-MM-DD"},
     \\"period":{"type":"string","enum":["month","year"],"description":"Size of each row's period (default \"month\")"},
-    \\"account_types":{"type":"array","items":{"type":"string"},"description":"Account types to include (default: every account except Quicken's separate accounts)"},
+    \\"account_types":{"type":"array","items":{"type":"string"},"description":"Account types to include (default: the accounts in Quicken's reports)"},
     \\"account_names":{"type":"array","items":{"type":"string"},"description":"Accounts to include by exact name; overrides account_types"}
     \\},"required":["start_date","end_date"]}
     ,
@@ -259,4 +260,25 @@ test "buying and selling shares is neither spending nor income, but dividends ar
         for (try t.rows(tool_name, "{" ++ dates ++ "}")) |row| sum += row.object.get("total_amount").?.float;
         try std.testing.expectApproxEqAbs(@as(f64, -157.75), sum, 0.0001);
     }
+}
+
+test "an account that tracks only holdings counts only when asked for" {
+    var t = try tools.TestRun.init(.unlocked);
+    defer t.deinit();
+    try t.change(
+        \\INSERT INTO ZTAG VALUES (900, 76, 2, NULL, 'Dividend Income', 'Dividend Income');
+        \\INSERT INTO ZTRANSACTION (Z_PK, Z_ENT, ZACCOUNT, ZENTEREDDATE) VALUES (900, 80, 5, 727401600), (901, 80, 5, 727401600);
+        \\INSERT INTO ZCASHFLOWTRANSACTIONENTRY (Z_PK, Z_ENT, ZCATEGORYTAG, ZPARENT, ZAMOUNT) VALUES
+        \\  (9000, 16, 900, 900, 7.0), (9001, 16, NULL, 901, -5000.0);
+        \\UPDATE ZACCOUNT SET ZSIMPLEINVESTING = 1 WHERE Z_PK = 5;
+    );
+    const dates = "\"start_date\":\"2024-01-01\",\"end_date\":\"2024-01-31\"";
+    try expectRow((try t.rows("cash_flow", "{" ++ dates ++ "}"))[0], "2024-01", "USD", 3000.0, -157.75);
+    for ([_][]const u8{ "spending_by_category", "spending_over_time" }) |tool_name| {
+        var sum: f64 = 0;
+        for (try t.rows(tool_name, "{" ++ dates ++ "}")) |row| sum += row.object.get("total_amount").?.float;
+        try std.testing.expectApproxEqAbs(@as(f64, -157.75), sum, 0.0001);
+    }
+    const asked = try t.rows("cash_flow", "{" ++ dates ++ ",\"account_names\":[\"Brokerage\"]}");
+    try expectRow(asked[0], "2024-01", "USD", 7.0, -5000.0);
 }

@@ -565,3 +565,21 @@ figure can be months old, and for an investment account it is only the cash.
   had none.
 
 The version moves to 0.9.0.
+
+## Amendment (2026-12-16): accounts that track only holdings
+
+An investment account in Quicken can track transactions or only holdings
+(`ZACCOUNT.ZSIMPLEINVESTING` is 1). The second kind still stores transactions
+from the bank, and `ZUSEDINREPORTS` is set, but Quicken's category report
+leaves the account out. Years compared earlier had nothing in such an account
+that counted, so they matched without this rule.
+
+- **The default accounts leave them out** (`tools.countedAccounts`). Asking by
+  name or type still includes them. `list_accounts` and `list_portfolio` are
+  unchanged.
+- **Checked:** a further year's report, by month: every spending category
+  matches to the cent, and so does income, with two known differences. Gains on
+  selling shares are not in `cash_flow`, and money in with no category on a
+  credit card is income in Quicken's report but left out here, as decided above.
+
+The version moves to 0.9.1.

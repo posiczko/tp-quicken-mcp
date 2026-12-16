@@ -17,12 +17,13 @@ pub const tool: tools.Tool = .{
         "it. Counts money out (negative splits) minus refunds (money back on an expense category, also shown as " ++
         "`refunds`). Leaves out transfers, card payments and balance adjustments (Quicken's built-in Transfer and " ++
         "Adjustment categories), scheduled transactions and transactions excluded from reports. Each currency " ++
-        "gets its own row, so totals never mix currencies. Defaults to every account except those Quicken keeps as separate accounts, which its reports also leave out.",
+        "gets its own row, so totals never mix currencies. Defaults to the accounts in Quicken's reports: all except separate accounts and " ++
+        "investment accounts that track only holdings.",
     .input_schema =
     \\{"type":"object","properties":{
     \\"start_date":{"type":"string","description":"First day, YYYY-MM-DD"},
     \\"end_date":{"type":"string","description":"Last day, YYYY-MM-DD"},
-    \\"account_types":{"type":"array","items":{"type":"string"},"description":"Account types to include (default: every account except Quicken's separate accounts)"},
+    \\"account_types":{"type":"array","items":{"type":"string"},"description":"Account types to include (default: the accounts in Quicken's reports)"},
     \\"account_names":{"type":"array","items":{"type":"string"},"description":"Accounts to include by exact name; overrides account_types"},
     \\"level":{"type":"integer","minimum":1,"maximum":32,"description":"Depth of the category tree to group at: 1 = top-level categories (default), 2 = their subcategories, and so on"},
     \\"category":{"type":"string","description":"Only categories whose path contains this, e.g. \"Groceries\": that category and everything beneath it"}

@@ -111,10 +111,11 @@ pub const category_ancestors =
 /// The WHERE condition that picks the accounts a sum counts, given the
 /// parameters that hold `account_types` and `account_names`. Names win; with
 /// neither, it is the accounts Quicken itself uses in reports and budgets,
-/// whatever their type. Expects the alias `a` (ZACCOUNT).
+/// whatever their type: not its separate accounts, and not an investment
+/// account that tracks only holdings (ZSIMPLEINVESTING). Expects the alias `a` (ZACCOUNT).
 pub fn countedAccounts(comptime types: []const u8, comptime names: []const u8) []const u8 {
     return "CASE WHEN " ++ names ++ " IS NOT NULL THEN a.ZNAME IN (SELECT value FROM json_each(" ++ names ++ "))\n" ++
-        "  WHEN " ++ types ++ " IS NULL THEN COALESCE(a.ZUSEDINREPORTS, 1) <> 0\n" ++
+        "  WHEN " ++ types ++ " IS NULL THEN COALESCE(a.ZUSEDINREPORTS, 1) <> 0 AND COALESCE(a.ZSIMPLEINVESTING, 0) = 0\n" ++
         "  ELSE UPPER(a.ZTYPENAME) IN (SELECT UPPER(value) FROM json_each(" ++ types ++ ")) END";
 }
 

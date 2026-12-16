@@ -205,6 +205,8 @@ pub const unlocked_sql =
     \\-- Quicken's budget window counts the accounts that are used in reports.
     \\ALTER TABLE ZACCOUNT ADD COLUMN ZUSEDINREPORTS INTEGER;
     \\UPDATE ZACCOUNT SET ZUSEDINREPORTS = 1;
+    \\ALTER TABLE ZACCOUNT ADD COLUMN ZSIMPLEINVESTING INTEGER;
+    \\UPDATE ZACCOUNT SET ZSIMPLEINVESTING = 0;
     \\-- A transaction's own amount is the sum of its splits.
     \\ALTER TABLE ZTRANSACTION ADD COLUMN ZAMOUNT DECIMAL;
     \\UPDATE ZTRANSACTION SET ZAMOUNT =

@@ -4,6 +4,15 @@ Notable changes to this project. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.1] - 2026-12-16
+
+### Fixed
+
+- Spending, income and budget totals leave out investment accounts that Quicken
+  tracks by holdings only, as its reports do. Since 0.8.1 their deposits,
+  withdrawals and dividends counted as spending and income. Naming such an
+  account still includes it. Balances and holdings are not affected.
+
 ## [0.9.0] - 2026-12-16
 
 Do not use 0.8.1. This version includes its fixes, which bring spending, income

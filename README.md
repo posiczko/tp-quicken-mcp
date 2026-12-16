@@ -2,7 +2,7 @@
 
 # tp-quicken-mcp
 
-![Version](https://img.shields.io/badge/Version-0.9.0-1565C0?style=for-the-badge)
+![Version](https://img.shields.io/badge/Version-0.9.1-1565C0?style=for-the-badge)
 ![Zig](https://img.shields.io/badge/Zig-0.17.1-F7A41D?style=for-the-badge&logo=zig&logoColor=white)
 ![SQLite](https://img.shields.io/badge/SQLite-linked_statically-003B57?style=for-the-badge&logo=sqlite&logoColor=white)
 ![MCP](https://img.shields.io/badge/MCP-stdio-6E56CF?style=for-the-badge)
@@ -359,7 +359,8 @@ one was chosen.
   to UTC+11.
 - **Accounts.** The sums count every account of any type, hidden and closed ones
   included, except those Quicken keeps as *separate accounts*. Its reports do
-  the same ("All accounts (except separate accounts)"). A separate account
+  the same ("All accounts (except separate accounts)"). Investment accounts that
+  track only holdings, not transactions, are left out too. Such an account
   counts only when you ask for it with `account_types` or `account_names`.
 - **Spending** is money out (negative splits) minus refunds. It leaves out:
   - transfers between accounts;
@@ -1173,7 +1174,8 @@ MCP client ──stdin──▶ main.zig ──▶ mcp.zig ──▶ tools.zig �
   does not.
 - **Empty periods have no row** in `cash_flow` and `spending_over_time`.
 - **A row limit can cut a split transaction in two.** `totals` is still right.
-- **Quicken's separate accounts are not counted** in sums unless you name them. `query_transactions` and `search_payees` do include them.
+- **Quicken's separate accounts, and investment accounts that track only
+  holdings, are not counted** in sums unless you ask for them. `query_transactions` and `search_payees` do include them.
 
 ## Troubleshooting
 

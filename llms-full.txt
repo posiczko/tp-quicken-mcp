@@ -5,7 +5,7 @@
 tp-quicken-mcp is a read-only MCP server for Quicken for Mac, written in Zig
 0.17.1 with SQLite linked in statically. An MCP client (Claude Code, Claude
 Desktop, ChatGPT desktop, Codex CLI) starts the binary and talks to it over
-stdin and stdout with newline-delimited JSON-RPC 2.0. Version 0.9.0.
+stdin and stdout with newline-delimited JSON-RPC 2.0. Version 0.9.1.
 
 - Reads only. The database is opened with SQLite's read-only flag.
 - No free-form SQL: each tool is one fixed query with bound parameters.
@@ -90,7 +90,8 @@ negative for money out. Unknown arguments are rejected with an error.
   is reported apart as uncategorized_income, and is left out entirely on
   credit card accounts.
 - By default sums count every account of any type, except those Quicken keeps as
-  separate accounts (left out of its reports). Those count only when asked for.
+  separate accounts and investment accounts that track only holdings (its
+  reports leave out both). Those count only when asked for.
 - Categories are a tree; a category's total includes everything beneath it
   and a category filter matches the whole branch.
 - Currencies are never added together and nothing is converted.

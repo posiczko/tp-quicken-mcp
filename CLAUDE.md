@@ -81,7 +81,8 @@ Invariants:
   tools. Its actual side is `spend_cte`, only for categories with a budget line on them or
   above; the rest is `not_in_budget`.
 - Sums default to the accounts with `ZUSEDINREPORTS` set, of any type, as Quicken's reports do.
-  The rest are what Quicken calls separate accounts. Category type 0 (transfers, adjustments,
+  The rest are what Quicken calls separate accounts. Investment accounts that track only
+  holdings (`ZSIMPLEINVESTING`) are left out too. Category type 0 (transfers, adjustments,
   share trades) never counts, except Uncategorized.
   `tools.countedAccounts` holds that rule for every summing tool.
 - CI's smoke test lists every tool name; add new ones in `.github/workflows/ci.yml`.
